@@ -7,6 +7,10 @@ blanks the reading. Good = trusted; ~ = low-confidence estimate; only pure
 noise / no face shows no number.
 Video never leaves the device.
 
+## Live
+https://muhammad-araf.github.io/rppg-bpm-checker/  (HTTPS, camera works)
+Repo is public, so the code is visible to anyone; GitHub Pages needs that on a free account.
+
 ## Run
     npm start            # or: python3 -m http.server 8765
 Open http://localhost:8765  (camera needs localhost or HTTPS)
