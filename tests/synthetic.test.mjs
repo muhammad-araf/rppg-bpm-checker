@@ -1,4 +1,4 @@
-import { estimate, estimateMultiRoi, compareManual, guidanceFor } from '../dist/rppg.js';
+import { estimate, estimateMultiRoi, compareManual, guidanceFor, BpmKalman, interpretResult, historyInsights, exposureAdvice } from '../dist/rppg.js';
 let fail = 0;
 function synth(bpm, secs=30, noise=0.15, motion=0.3, seed=1){
   let s=seed; const rnd=()=>{s=(s*1103515245+12345)%2147483648;return s/2147483648-0.5};
@@ -159,5 +159,24 @@ for(const [name,base,amp] of [['light skin',[205,160,135],.6],['medium skin',[16
   const ok=c&&c.pct<3&&/light/i.test(g);
   console.log(`v2.1 calibration pct=${c?.pct} guidance="${g}" ${ok?'PASS':'FAIL'}`); if(!ok)fail++;
 }
-console.log(fail?`FAILURES: ${fail}`:'V2.1 ALL PASS');
+// v2.3 stability helpers
+{
+  const k=new BpmKalman(); let v=k.update(72,90); v=k.update(73,90);
+  const outlier=k.update(145,30); const moved=k.update(80,90);
+  const ok=Math.abs(outlier-73)<=2&&moved>73&&moved<80;
+  console.log(`v2.3 Kalman outlier=${outlier} tracked=${moved} ${ok?'PASS':'FAIL'}`); if(!ok)fail++;
+  const interp=interpretResult(72,15,40);
+  const hi=historyInsights([{at:new Date().toISOString(),bpm:72,conditions:90},
+    {at:new Date(Date.now()-864e5).toISOString(),bpm:74,conditions:80},
+    {at:new Date(Date.now()-2*864e5).toISOString(),bpm:76,conditions:70},
+    {at:new Date(Date.now()-3*864e5).toISOString(),bpm:78,conditions:60}]);
+  const advice=exposureAdvice({faceBrightness:80,backgroundBrightness:200});
+  const ok2=/60–100/.test(interp.hr)&&hi.streakDays>=4&&hi.average===75&&/face the window/i.test(advice);
+  console.log(`v2.3 interpretation/history streak=${hi.streakDays} avg=${hi.average} advice="${advice}" ${ok2?'PASS':'FAIL'}`); if(!ok2)fail++;
+  // stress: repeated estimates must stay finite and bounded
+  let finite=true; for(let seed=1;seed<=25;seed++){const e=estimate(realistic({seed,noise:2,amp:.3}));
+    if(!isFinite(e.confidence)||e.confidence<0||e.confidence>100)finite=false;}
+  console.log(`v2.3 stress 25 estimates finite=${finite} ${finite?'PASS':'FAIL'}`); if(!finite)fail++;
+}
+console.log(fail?`FAILURES: ${fail}`:'V2.3 ALL PASS');
 process.exit(fail?1:0);

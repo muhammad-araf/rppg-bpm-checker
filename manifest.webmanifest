@@ -1,0 +1,18 @@
+{
+  "name": "PulseScan \u2014 Honest Webcam Vitals",
+  "short_name": "PulseScan",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f3ec",
+  "theme_color": "#0a1512",
+  "description": "On-device rPPG heart rate, breathing and HRV with honest confidence.",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

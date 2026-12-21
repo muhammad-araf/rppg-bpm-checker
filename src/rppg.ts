@@ -307,7 +307,7 @@ export function breathingEstimate(samplesIn: RGB[], fs = 30): BreathingEstimate 
     (best.snrDb+4)*8 + Math.min(20,7*Math.log10(Math.max(1,best.peakRatio))) + (agreeing.length-1)*12)));
   const ok=best.snrDb>-2&&best.peakRatio>4;
   return { ratePerMin: ok?Math.round(med*10)/10:null,
-    confidence: ok?confidence:Math.min(confidence,35), snrDb:best.snrDb };
+    confidence: ok?Math.round(confidence*(agreeing.length>=2?1:0.72)):Math.min(confidence,35), snrDb:best.snrDb };
 }
 // HRV from detected pulse peaks on the bandpassed POS waveform. IBIs outside
 // median +/-30% are rejected as missed/extra beats. RMSSD/SDNN in ms with a
@@ -346,7 +346,8 @@ export function hrvFromSignal(xIn: number[], bpm: number | null, fs = 30): HrvEs
   const expected = x.length / fs * bpm / 60;
   const coverage = Math.min(1, peaks.length / Math.max(1, expected));
   const regularity = Math.max(0, 1 - sdnn / Math.max(1, meanIbi) * 3);
-  const confidence = Math.round(Math.max(0, Math.min(95, coverage * 60 + regularity * 35)));
+  const ibiConsistency=Math.max(0,1-Math.min(1,sdnn/Math.max(1,meanIbi)*4));
+  const confidence = Math.round(Math.max(0, Math.min(95, coverage * 45 + regularity * 25 + ibiConsistency * 25)));
   return { rmssdMs: Math.round(rmssd), sdnnMs: Math.round(sdnn), meanIbiMs: Math.round(meanIbi),
     beats: peaks.length, confidence };
 }
@@ -440,7 +441,9 @@ export function estimate(samplesIn: RGB[], fs = 30, capture: CaptureMetrics = {}
       && (support >= 3 || (support >= 2 && chromSupport >= 1) || best.agreement <= 10)));
   if (provisional) confidence = Math.min(confidence, 49);
   if (!good && !provisional) confidence = Math.min(confidence, 40);
-  const quality = good ? 'good' : provisional ? 'provisional' : 'none';
+  const cond = conditionsScore(capture);
+  const adaptiveGood = good && cond.score >= 35;
+  const quality = adaptiveGood ? 'good' : provisional ? 'provisional' : 'none';
   const diagnostics = diagnose({
     snrDb: best.snrDb, fullSnrDb: full.snrDb, peakRatio: best.peakRatio,
     agreement: best.agreement, posBpm: best.posBpm, chromBpm: best.chromBpm,
@@ -464,10 +467,10 @@ export function estimate(samplesIn: RGB[], fs = 30, capture: CaptureMetrics = {}
     bpm: bpmFinal,
     posBpm: best.posBpm, chromBpm: best.chromBpm,
     snrDb: best.snrDb, peakRatio: best.peakRatio, agreement: best.agreement,
-    confidence, accepted: good, quality, windowSec: Math.round(best.dur), support,
+    confidence, accepted: adaptiveGood, quality, windowSec: Math.round(best.dur), support,
     totalWindows: cands.length, supportRatio, chromSupport, fullSnrDb: full.snrDb,
     diagnostics,
-    reason: good ? `Good signal (${Math.round(best.dur)}s window, ${support} windows agree)`
+    reason: adaptiveGood ? `Good signal (${Math.round(best.dur)}s window, ${support} windows agree)`
       : provisional ? `Low confidence${top ? ` — main reason: ${top.title.toLowerCase()}` : ''}. See "Why confidence is low" below`
       : dur < 8 ? 'Collecting pulse signal — keep still (first estimate at ~8s)'
       : `No repeatable pulse peak yet${top ? ` — main reason: ${top.title.toLowerCase()}` : ''}. See "Why confidence is low" below`,
@@ -519,4 +522,59 @@ export function guidanceFor(cap:CaptureMetrics={}):string{
     ['face',c.face,'Keep forehead and both cheeks visible']];
   items.sort((a,b)=>a[1]-b[1]);
   return items[0][1]>=85?'Perfect — hold this position':items[0][2];
+}
+
+// ---- v2.3 stability + interpretation helpers -----------------------------
+export class BpmKalman {
+  private x: number | null = null; private p = 25;
+  constructor(private q = 0.35, private r = 9) {}
+  reset() { this.x = null; this.p = 25; }
+  update(z: number, confidence = 50): number {
+    if (!isFinite(z)) return this.x ?? z;
+    if (this.x == null) { this.x = z; return z; }
+    // Artifact rejection: a sudden >18 BPM jump with weak evidence is treated
+    // as an outlier, not a real resting-heart-rate change in one second.
+    if (Math.abs(z - this.x) > 18 && confidence < 65) return Math.round(this.x);
+    this.p += this.q;
+    const measR = this.r * (confidence >= 80 ? 0.55 : confidence >= 55 ? 1 : 2.2);
+    const k = this.p / (this.p + measR);
+    this.x += k * (z - this.x); this.p *= (1 - k);
+    return Math.round(this.x);
+  }
+}
+export function interpretResult(bpm:number|null, breathing:number|null, rmssd:number|null){
+  const hr = bpm==null ? 'No heart-rate interpretation without a repeatable pulse.'
+    : bpm < 60 ? 'Below 60 BPM can be normal for fit/resting people; context matters.'
+    : bpm <= 100 ? '60–100 BPM is the usual adult resting range (wellness context only).'
+    : 'Above 100 BPM at rest is elevated; retake rested and seek care if symptoms persist.';
+  const br = breathing==null ? 'Breathing was not estimated confidently.'
+    : breathing >= 12 && breathing <= 20 ? 'Breathing is inside the common adult resting range (12–20/min).'
+    : 'Breathing is outside the common 12–20/min resting range; retake calmly.';
+  const hrv = rmssd==null ? 'HRV needs a cleaner waveform.'
+    : 'HRV RMSSD is best compared with your own rested baseline, not other people.';
+  return { hr, breathing: br, hrv, disclaimer:'Wellness interpretation only — not diagnosis.' };
+}
+export interface HistoryPoint { at:string; bpm:number|null; conditions?:number }
+export function historyInsights(h:HistoryPoint[]){
+  const valid=h.filter(r=>r.bpm!=null&&isFinite(r.bpm as number));
+  if(!valid.length) return {count:0,average:null,latest:null,best:null,streakDays:0,trend:null as number|null};
+  const days=[...new Set(valid.map(r=>new Date(r.at).toDateString()))];
+  let streak=0; const cursor=new Date(); cursor.setHours(0,0,0,0);
+  // Allow streak ending today or yesterday.
+  if(!days.includes(cursor.toDateString())) cursor.setDate(cursor.getDate()-1);
+  while(days.includes(cursor.toDateString())){streak++;cursor.setDate(cursor.getDate()-1)}
+  const chronological=[...valid].reverse();
+  const half=Math.max(1,Math.floor(chronological.length/2));
+  const first=mean(chronological.slice(0,half).map(r=>r.bpm as number));
+  const last=mean(chronological.slice(-half).map(r=>r.bpm as number));
+  return {count:valid.length,
+    average:Math.round(mean(valid.map(r=>r.bpm as number))),
+    latest:valid[0].bpm,
+    best:[...valid].sort((a,b)=>(b.conditions||0)-(a.conditions||0))[0].bpm,
+    streakDays:streak, trend:valid.length>=4?Math.round((last-first)*10)/10:null};
+}
+export function exposureAdvice(cap:CaptureMetrics={}):string{
+  const d=diagnose({snrDb:10,fullSnrDb:10,peakRatio:50,agreement:0,posBpm:72,chromBpm:72,support:10,totalWindows:10,supportRatio:1,chromSupport:10,dur:30},cap);
+  const light=d.find(x=>['backlight','underexposed','overexposed','uneven-light'].includes(x.code));
+  return light ? light.fix.replace(/^Next time: /,'') : 'Lighting looks usable. Keep the light in front of your face and avoid moving shadows.';
 }

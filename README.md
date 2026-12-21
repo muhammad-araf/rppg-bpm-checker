@@ -57,3 +57,11 @@ Quick 30s / Accuracy 60s modes, live text+voice guidance, auto-extend +15s segme
 when no repeatable pulse, manual pulse-count calibration comparison (never silently
 adjusts), history insights. Synthetic tests cover light/medium/deep skin tones,
 light flicker, motion channel, bad-ROI consensus, 60s breathing.
+
+## v2.3 stability
+- Session guards prevent double-start / stop-during-open / retake races.
+- Camera, tracker, CDN, storage and estimate failures recover with exact messages; fallback face box keeps measuring.
+- Bounded sample/frame arrays, throttled estimates, overlay resize only on change.
+- Kalman BPM tracking with artifact rejection, adaptive quality, breathing/HRV confidence.
+- 5-second pre-scan setup check, exposure advice, wellness interpretation, history streak/trend.
+- PWA manifest + service worker offline shell, install prompt, share/export, keyboard shortcuts (S start, X stop, D demo), reduced-motion support.

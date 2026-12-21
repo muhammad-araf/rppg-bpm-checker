@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PulseScan — Honest Webcam Vitals (rPPG) v2.2</title>
+<title>PulseScan — Honest Webcam Vitals (rPPG) v2.3</title>
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0a1512"><link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="description" content="30-second on-device face scan: heart rate, breathing, HRV and signal quality with honest confidence. No fake BP/BMI.">
 <style>
 :root{--ink:#0a1512;--teal:#0c4a38;--mint:#b9f0c9;--coral:#e4572e;--paper:#f6f3ec;--card:#fffdf8;--line:#ddd6c7;--muted:#687066;--gold:#e8a13a}
@@ -88,9 +89,15 @@ th{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--mute
 label.chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:10px}
 footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);font-size:13px;line-height:1.6}
 @media print{header,.hero,main,#compare,#historySec,footer,.row{display:none!important}#results{display:block!important}}
-</style></head><body>
+
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;z-index:99;background:#fff;padding:10px;border-radius:8px}
+.prescan{margin-top:12px;border:1.5px dashed var(--teal);background:#eff8f1;border-radius:12px;padding:12px 14px}
+.interpret{background:#fff;border:1px solid var(--line);border-left:5px solid var(--teal);border-radius:12px;padding:13px 15px;margin-top:12px;line-height:1.55;font-size:14px}
+@media(max-width:640px){button{min-height:48px}.row button{flex:1 1 42%}main{padding:12px 10px}.card{padding:14px}.hero{padding:18px 12px 2px}nav a{padding:8px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+</style></head><body><a class="skip" href="#scan">Skip to scan</a><div id="appError" role="alert" aria-live="assertive" style="display:none;background:#fff1e8;border-bottom:2px solid #e4572e;padding:10px 16px;font-weight:700"></div>
 <header><div><h1>Pulse<span>Scan</span> · rPPG</h1><p>30-second face scan. Video never leaves this device.</p></div>
-<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.2</span></span></nav></header>
+<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.3</span></span></nav></header>
 <div class="hero"><div><h2>Real vitals from a face scan — <em>only what the camera can honestly measure.</em></h2>
 <p>Heart rate, breathing rate, HRV and signal quality in 30 seconds, with live measurement-condition stars so you fix light and position <b>before</b> the scan, not after a bad result.</p></div>
 <div class="honest"><b>Our honesty advantage:</b> big platforms advertise 30–100+ markers including blood pressure and BMI. FDA clearances in this field cover pulse + breathing. We show measured metrics with confidence — and label BP / BMI / SpO<sub>2</sub> as <b>not measured</b>, never invented.</div></div>
@@ -109,7 +116,8 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
  <button id="stop" class="secondary" disabled>Stop</button>
  <button id="restartCam" class="secondary">Restart camera</button>
  <button id="retake">Retake / measure again</button>
- <button id="demo" class="secondary">Try demo signal (no camera)</button></div>
+ <button id="demo" class="secondary">Try demo signal (no camera)</button><button id="installBtn" class="secondary" style="display:none">Install app</button></div>
+ <div class="prescan" id="preScan"><b>Pre-scan check:</b> <span id="preScanText">Press “Check setup” for a 5-second camera, light and position check before measuring.</span><div class="row"><button id="checkSetup" class="secondary">Check setup (5s)</button></div></div>
  <p class="small">At completion the app clicks one photo and shows it here instead of a black screen. The photo stays on this device only — it is never uploaded.</p>
  <p id="status">Sit facing bright, even light. Keep your face in the frame and stay still for 30 seconds.</p>
  <div class="bar"><i id="progress"></i></div>
@@ -158,7 +166,9 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
  <button id="calBtn" class="secondary">Compare</button>
  <span id="calOut" class="small" aria-live="polite"></span></div>
  <label class="chk"><input type="checkbox" id="sharePhoto" checked> Include my photo on the downloadable result card (photo stays on this device)</label>
+<div class="interpret" id="interpretation" aria-live="polite"></div>
 <div class="row">
+<button id="shareBtn" class="mint">Share result</button>
 <button id="dlCard" class="mint">Download result card (PNG)</button>
 <button id="dlJson" class="secondary">Export JSON</button>
 <button id="dlCsv" class="secondary">Export CSV</button>
@@ -182,20 +192,25 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 <tr><td><b>FaceHeart</b></td><td>~50 s</td><td>HR, RR, BP, SpO<sub>2</sub>, AFib…</td><td>FDA: HR + breathing</td><td>30 s, provisional reading instead of blank</td></tr>
 <tr><td><b>NuraLogix Anura</b></td><td>30 s, cloud</td><td>100+ parameters / risk scores</td><td>FDA: pulse + breathing</td><td>100% on-device, no cloud video, no account</td></tr>
 <tr><td><b>Philips rPPG</b></td><td>Continuous, 1–5 m</td><td>HR + breathing</td><td>IP licensing, no public clearance found</td><td>Anyone can use it now, free, with export + history</td></tr>
-<tr><td><b>PulseScan v2.2</b></td><td><b>30 s quick / 60 s accuracy guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
+<tr><td><b>PulseScan v2.3</b></td><td><b>30 s quick / 60 s accuracy guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
 </tbody></table>
 <p class="small">Full competitor report with sources and roadmap is in the project repo (COMPETITOR_ANALYSIS.md).</p>
 </div></section>
 <footer><b>Not a medical device.</b> General wellness only. Camera heart-rate accuracy: still/bright ±1–3 BPM, normal home ±2–5 BPM, poor conditions low-confidence or no reading. Blood pressure, BMI and SpO<sub>2</sub> are not measured by this app. Consult a healthcare professional for health concerns.</footer>
 
 <script type="module">
-import { estimate, estimateMultiRoi, compareManual, guidanceFor, conditionsScore } from './dist/rppg.js?v=20261221e';
+import { estimate, estimateMultiRoi, compareManual, guidanceFor, conditionsScore, BpmKalman, interpretResult, historyInsights, exposureAdvice } from './dist/rppg.js?v=20261221f';
 const $=id=>document.getElementById(id);
 const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
 const wctx=work.getContext('2d',{willReadFrequently:true});
 let stream=null, running=false, landmarker=null, samples=[], roiSamples=[[],[],[]], roiSkin=[0,0,0], smoothLm=null, targetDur=30, baseDur=30, extended=false, lastGuidance='', startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
 let watchdog=0, lastSampleAt=0, loopErrors=0, fallbackWarned=false;
+let session=0, starting=false, checking=false, estimateCache=null, estimateAt=0, kalman=new BpmKalman();
+const capArr=(a,max)=>{if(a.length>max)a.splice(0,a.length-max)};
+function appError(msg){const b=$('appError');b.textContent=msg+' You can press Start/Restart — the app has not crashed.';b.style.display='block';setTimeout(()=>b.style.display='none',9000)}
+window.addEventListener('error',e=>appError('Recovered from an unexpected error: '+(e.message||'unknown')));
+window.addEventListener('unhandledrejection',e=>appError('Recovered from a background failure: '+((e.reason&&e.reason.message)||e.reason||'unknown')));
 let lastLuminance=null, blackSince=0, blackRecoveries=0, trackerErrors=0, restarting=false;
 // Capture-quality evidence for the "Why confidence is low" panel.
 let capFrames=[], faceFrames=0, totalFrames=0, frameTimes=[], motionPeak=0, lastFrameMetrics=null;
@@ -228,8 +243,10 @@ function captureMetrics(){
 const FOREHEAD=[107,66,69,109,10,338,299,296,336,9];
 const LCHEEK=[118,119,100,126,209,49,129,203,205,50];
 const RCHEEK=[347,348,329,355,429,279,358,423,425,280];
+let landmarkerPromise=null;
 async function loadLandmarker(){
-  if(landmarker)return;
+  if(landmarker)return; if(landmarkerPromise)return landmarkerPromise;
+  landmarkerPromise=(async()=>{
   // Never let a slow CDN stall measuring: 8s cap, then fallback face box. Camera opens FIRST, tracker loads in background.
   const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('face tracker load timeout')),8000));
   try{
@@ -241,7 +258,8 @@ async function loadLandmarker(){
         runningMode:'VIDEO',numFaces:1});
     })()]);
     $('vFace').textContent='MediaPipe landmarks';
-  }catch(e){ landmarker=null; $('vFace').textContent='Fallback face box (tracker unavailable)'; }
+  }catch(e){ landmarker=null; $('vFace').textContent='Fallback face box (tracker unavailable)'; }})();
+  try{await landmarkerPromise}finally{landmarkerPromise=null}
 }
 function polyPts(lm,idx,W,H){return idx.map(i=>({x:lm[i].x*W,y:lm[i].y*H}))}
 function fallbackPolys(W,H){
@@ -303,17 +321,21 @@ function sampleROI(polys){
   return total>40?{r:AR/total,g:AG/total,b:AB/total,rois:roiRgb,roiSkin}:null;
 }
 function drawOverlay(polys){
-  overlay.width=video.videoWidth||640;overlay.height=video.videoHeight||480;
+  const ow=video.videoWidth||640,oh=video.videoHeight||480;if(overlay.width!==ow||overlay.height!==oh){overlay.width=ow;overlay.height=oh}
   octx.clearRect(0,0,overlay.width,overlay.height);octx.strokeStyle='#ff7a4d';octx.lineWidth=3;
   const sx=overlay.width/320,sy=overlay.height/240;
   for(const p of polys){octx.beginPath();p.forEach((q,i)=>i?octx.lineTo(q.x*sx,q.y*sy):octx.moveTo(q.x*sx,q.y*sy));octx.closePath();octx.stroke()}
 }
-function currentEstimate(){
-  const cap=captureMetrics();
+function currentEstimate(force=false){
+  const now=performance.now();
+  if(!force&&estimateCache&&now-estimateAt<1800)return estimateCache;
+  const cap=captureMetrics(); let out=null;
   try{ if(roiSamples.some(t=>t.length>240))
-    return estimateMultiRoi(roiSamples.map(t=>t.slice(-65*30)),30,cap,roiSkin).estimate;
-  }catch(e){}
-  return estimate(samples.slice(-65*30),30,cap);
+    out=estimateMultiRoi(roiSamples.map(t=>t.slice(-65*30)),30,cap,roiSkin).estimate;
+  }catch(e){console.warn('multi-ROI estimate failed, using merged trace',e)}
+  if(!out){try{out=estimate(samples.slice(-65*30),30,cap)}catch(e){appError('Estimate failed safely: '+e.message);out=estimateCache}}
+  if(out){estimateCache=out;estimateAt=now}
+  return out;
 }
 function setQ(id,cls){$(id).className='dot '+cls}
 function drawGraph(sig){
@@ -347,7 +369,7 @@ function show(e,elapsed){
   drawGraph(e.signal);showWhy(e,elapsed);
   if(e.bpm!=null&&elapsed>=10){
     bpmHist.push(e.bpm);if(bpmHist.length>7)bpmHist.shift();
-    const sorted=[...bpmHist].sort((a,b)=>a-b),med=sorted[Math.floor(sorted.length/2)];
+    const med=kalman.update(e.bpm,e.confidence);
     if(!bestSoFar||e.confidence>=bestSoFar.confidence)bestSoFar={bpm:med,confidence:e.confidence,quality:e.quality};
     $('bpm').textContent=(e.quality==='provisional'?'~':'')+med;
     $('verdict').textContent=(elapsed>=targetDur?'Final reading. ':'Measuring — keep still. ')+e.reason+'.';
@@ -375,7 +397,7 @@ function loopFrame(){
   const now=performance.now()/1000;
   const elapsed=now-startT;
   $('progress').style.width=Math.min(100,elapsed/targetDur*100)+'%';
-  frameTimes.push(elapsed);totalFrames++;
+  frameTimes.push(elapsed);capArr(frameTimes,2400);totalFrames++;
   let polys=fallbackPolys(320,240),faceGeom={};faceOk=false;
   if(landmarker&&video.readyState>=2){
     try{const res=landmarker.detectForVideo(video,performance.now());
@@ -401,10 +423,10 @@ function loopFrame(){
   motionPeak=Math.max(motionPeak,motion);
   drawOverlay(polys);
   const rgb=(video.readyState>=2&&(!landmarker||faceOk))?sampleROI(polys):null;
-  if(rgb&&!(lastLuminance!=null&&lastLuminance<8)){samples.push({t:elapsed,r:rgb.r,g:rgb.g,b:rgb.b,motion});lastSampleAt=now;
-    (rgb.rois||[]).forEach((rr,i)=>{if(rr)roiSamples[i].push({t:elapsed,...rr,motion})});
+  if(rgb&&!(lastLuminance!=null&&lastLuminance<8)){samples.push({t:elapsed,r:rgb.r,g:rgb.g,b:rgb.b,motion});capArr(samples,2400);lastSampleAt=now;
+    (rgb.rois||[]).forEach((rr,i)=>{if(rr){roiSamples[i].push({t:elapsed,...rr,motion});capArr(roiSamples[i],2400)}});
     if(rgb.roiSkin)roiSkin=rgb.roiSkin;
-    if(lastFrameMetrics)capFrames.push({...lastFrameMetrics,...faceGeom});}
+    if(lastFrameMetrics){capFrames.push({...lastFrameMetrics,...faceGeom});capArr(capFrames,900)}}
   if(lastLuminance!=null&&lastLuminance<8){ if(!blackSince)blackSince=now;
     if(now-blackSince>2&&!restarting)recoverBlackFrames();
   } else blackSince=0;
@@ -423,7 +445,7 @@ function loopFrame(){
       ?'Collecting pulse signal… '+Math.floor(elapsed)+'s ('+samples.length+' samples). First estimate at ~8s.'
       :'No face found yet — centre your face in the frame, face the light.';}
   if(elapsed>=targetDur){
-    const e=currentEstimate();
+    const e=currentEstimate(true);
     if(e.quality==='none'&&!extended){extended=true;targetDur+=15;
       $('status').textContent='No repeatable pulse yet — auto-extending 15s. Fix the guidance point and stay still.';
       speak('Extending fifteen seconds. Stay still and face the light.');return}
@@ -467,6 +489,7 @@ const CAM_LEVELS=[
  {video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:30},facingMode:'user'},audio:false},
  {video:true,audio:false}];
 async function acquireCamera(level=0){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('status').textContent='Camera API is not available in this browser/context. Use HTTPS in Chrome, Edge, Safari or Firefox, or try the demo.';return false}
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
   video.srcObject=null;
   let lastErr=null;
@@ -531,26 +554,31 @@ function startWatchdog(){
   },1000);
 }
 async function start(){
-  lastMode='camera';clearPhoto();resultSaved=false;showCountdown(0);
+  if(starting)return; starting=true;
+  try{
+  stop(false); const mySession=++session; lastMode='camera';clearPhoto();resultSaved=false;showCountdown(0);estimateCache=null;kalman.reset();
   $('start').disabled=true;$('status').textContent='Opening camera…';
   // Camera FIRST so the user sees their face immediately; tracker loads in
   // background and measuring starts on fallback box until it is ready.
   blackRecoveries=0;blackSince=0;lastLuminance=null;trackerErrors=0;
-  if(!await acquireCamera(0)){$('start').disabled=false;$('stage').classList.add('off');return}
+  if(!await acquireCamera(0)||mySession!==session){if(mySession!==session&&stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null}$('start').disabled=false;$('stage').classList.add('off');return}
   samples=[];roiSamples=[[],[],[]];smoothLm=null;extended=false;targetDur=baseDur;motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();loopErrors=0;fallbackWarned=false;loop._last=-1;
   running=true;startT=performance.now()/1000;lastSampleAt=startT;
   $('stop').disabled=false;$('status').textContent='Camera on — measuring '+targetDur+'s, stay still, look at the camera…';speak('Measuring. Stay still and look at the camera.');
   $('verdict').textContent='Collecting pulse signal…';
   startWatchdog();loop();
-  loadLandmarker().then(()=>{if(running)$('status').textContent=landmarker
+  loadLandmarker().then(()=>{if(running&&mySession===session)$('status').textContent=landmarker
     ?'Face tracker ready — measuring continues. Stay still.'
     :'Face tracker unavailable — camera stays ON, measuring with fallback face box. Keep your face centred.';});
+  }catch(e){appError('Camera start recovered: '+e.message);$('status').textContent='Camera start failed safely. Press Restart camera or try demo.'}
+  finally{starting=false}
 }
 function stop(done,completed=false){
+  session++;starting=false;checking=false;try{speechSynthesis.cancel()}catch(e){}
   const wasCamera=lastMode==='camera';
   running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);clearInterval(watchdog);
   let e=null;
-  if(samples.length>240){e=currentEstimate();show(e,targetDur);}
+  if(samples.length>240){e=currentEstimate(true);show(e,targetDur);}
   if(completed){capturePhoto(e);showCountdown(null);renderResults(e);} // photo BEFORE tracks stop
   else if(done&&wasCamera){
     // Manual stop: freeze last visible frame, never leave black stage + ROI boxes.
@@ -572,7 +600,7 @@ function stop(done,completed=false){
 $('start').onclick=start;$('stop').onclick=()=>stop(true);
 $('restartCam').onclick=async()=>{if(running){blackRecoveries=0;await recoverBlackFrames(true);}else start();};
 $('retake').onclick=()=>{clearPhoto();if(lastMode.startsWith('demo'))$('demo').click();else start();};
-$('demo').onclick=()=>{ // synthetic signal through the same pipeline, for testing without a camera
+$('demo').onclick=()=>{ if(starting)return; session++; // synthetic signal through the same pipeline, for testing without a camera
   // ?demo=low replays a screenshot-class trace: 77 BPM, heavy noise, backlight.
   const lowDemo=new URLSearchParams(location.search).get('demo')==='low';
   lastMode=lowDemo?'demo-low':'demo';clearPhoto();resultSaved=false;showCountdown(0);
@@ -653,14 +681,16 @@ function renderResults(e){
     metricCard('BMI · SpO₂','Not measured','','BMI needs height/weight; SpO₂ needs calibrated optics. Not guessed from a face.','no'),
   ].join('');
   drawWave(e.waveform);
+  const interp=interpretResult(e.bpm,e.breathing.ratePerMin,e.hrv.rmssdMs);
+  $('interpretation').innerHTML='<b>Wellness interpretation</b><br>'+interp.hr+'<br>'+interp.breathing+'<br>'+interp.hrv+'<br><span class="small">'+interp.disclaimer+'</span>';
   if(!resultSaved&&e.bpm!=null){resultSaved=true;saveHistory(lastResult);}
   $('results').scrollIntoView({behavior:'smooth',block:'start'});
 }
-function loadHistory(){try{return JSON.parse(localStorage.getItem('pulsescan-history')||'[]')}catch{return[]}}
+function loadHistory(){try{const h=JSON.parse(localStorage.getItem('pulsescan-history')||'[]');return Array.isArray(h)?h.filter(r=>r&&r.at&&r.bpm!=null):[]}catch{return[]}}
 function saveHistory(r){
   const h=loadHistory();h.unshift({at:r.at,bpm:r.bpm,quality:r.quality,confidence:r.confidence,
     breathing:r.breathing.ratePerMin,rmssd:r.hrv.rmssdMs,conditions:r.conditions.score});
-  localStorage.setItem('pulsescan-history',JSON.stringify(h.slice(0,50)));renderHistory();
+  try{localStorage.setItem('pulsescan-history',JSON.stringify(h.slice(0,50)))}catch(e){appError('History storage is full/blocked; result still shown.')}renderHistory();
 }
 function renderHistory(){
   const h=loadHistory(),list=$('histList');
@@ -671,7 +701,7 @@ function renderHistory(){
   if(h.length>=2){const bpms=h.map(r=>r.bpm).filter(v=>v!=null);
     const avg=Math.round(bpms.reduce((a,b)=>a+b,0)/bpms.length);
     const best=[...h].sort((a,b)=>(b.conditions||0)-(a.conditions||0))[0];
-    ins.textContent=`Insights: average ${avg} BPM over ${bpms.length} scans · latest ${h[0].bpm} BPM · best-conditions scan ${best.bpm} BPM (${best.conditions}/100). Compare like-with-like: same time, rested, good light.`;
+    const hi=historyInsights(h);ins.textContent=`Insights: average ${hi.average} BPM over ${hi.count} scans · latest ${hi.latest} BPM · best-conditions ${hi.best} BPM · streak ${hi.streakDays} day(s)${hi.trend!=null?' · trend '+(hi.trend>0?'+':'')+hi.trend+' BPM':''}. Compare like-with-like: same time, rested, good light.`;
   }else ins.textContent='Insights appear after 2+ scans: average, latest vs best-conditions.';
   const c=$('trend'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
   const pts=[...h].reverse().filter(r=>r.bpm!=null);
@@ -690,7 +720,7 @@ $('dlCsv').onclick=()=>{if(!lastResult)return;const r=lastResult;
    +[r.at,r.bpm??'',r.quality,r.confidence,r.breathing.ratePerMin??'',r.hrv.rmssdMs??'',r.hrv.sdnnMs??'',r.conditions.score,r.snrDb].join(',');
   download('pulsescan-result.csv',new Blob([csv],{type:'text/csv'}))};
 $('printBtn').onclick=()=>window.print();
-$('clearHist').onclick=()=>{localStorage.removeItem('pulsescan-history');renderHistory()};
+$('clearHist').onclick=()=>{try{localStorage.removeItem('pulsescan-history')}catch(e){}renderHistory()};
 $('dlCard').onclick=()=>{
   if(!lastResult)return;const r=lastResult,c=document.createElement('canvas');c.width=1080;c.height=1350;
   const x=c.getContext('2d');x.fillStyle='#0a1512';x.fillRect(0,0,1080,1350);
@@ -736,5 +766,53 @@ renderHistory();
 setInterval(()=>{if(running&&lastFrameMetrics){
   showConditions(conditionsScore({...lastFrameMetrics,motion,faceLostFraction:totalFrames?1-faceFrames/totalFrames:0}));
 }},700);
+
+// ---- v2.3 stability: pre-scan, share, PWA, cleanup -----------------------
+$('checkSetup').onclick=async()=>{
+  if(checking||running||starting)return; checking=true; const my=++session;
+  $('preScanText').textContent='Opening camera for 5-second setup check…';
+  try{
+    if(!await acquireCamera(0)||my!==session){$('preScanText').textContent='Camera could not open. Follow the status message, then retry.';return}
+    lastMode='camera';clearPhoto();resetCapture();samples=[];roiSamples=[[],[],[]];
+    const t0=performance.now(); let frames=0;
+    await new Promise(resolve=>{const tick=()=>{if(my!==session||performance.now()-t0>5000)return resolve();
+      try{const polys=fallbackPolys(320,240);drawOverlay(polys);sampleROI(polys);
+        if(lastFrameMetrics){capFrames.push(lastFrameMetrics);frames++}}catch(e){}
+      requestAnimationFrame(tick)};tick()});
+    const cap=captureMetrics(),cond=conditionsScore(cap);
+    showConditions(cond);
+    $('preScanText').textContent=`Setup ${cond.stars}★ (${cond.score}/100) from ${frames} frames. ${guidanceFor(cap)} ${exposureAdvice(cap)} Press Start when ready.`;
+    if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
+    octx.clearRect(0,0,overlay.width,overlay.height);
+  }catch(e){appError('Setup check recovered: '+e.message);$('preScanText').textContent='Setup check failed safely. Press Restart camera or try demo.'}
+  finally{checking=false}
+};
+$('shareBtn').onclick=async()=>{
+  if(!lastResult){appError('Complete a scan before sharing.');return}
+  const text=`PulseScan: ${lastResult.bpm??'--'} BPM, breathing ${lastResult.breathing.ratePerMin??'—'}/min, confidence ${lastResult.confidence}%. Honest on-device rPPG, not a medical device.`;
+  try{
+    if(navigator.share)await navigator.share({title:'PulseScan result',text,url:location.href});
+    else if(navigator.clipboard){await navigator.clipboard.writeText(text+' '+location.href);$('status').textContent='Result copied — paste it anywhere to share.'}
+    else download('pulsescan-result.txt',new Blob([text],{type:'text/plain'}));
+  }catch(e){if(e.name!=='AbortError')appError('Share failed safely; use Export JSON/CSV instead.')}
+};
+let deferredInstall=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('installBtn').style.display='inline-block'});
+$('installBtn').onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;$('installBtn').style.display='none'};
+if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
+  window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('offline cache unavailable',e)));
+}
+function cleanupAll(){session++;running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);clearInterval(watchdog);
+  try{speechSynthesis.cancel()}catch(e){}
+  if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;}
+window.addEventListener('pagehide',cleanupAll);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running){
+  $('status').textContent='Tab hidden — camera/estimates may pause in background. Return to this tab; watchdog will recover or explain.';}});
+document.addEventListener('keydown',e=>{
+  if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||''))return;
+  if(e.key.toLowerCase()==='s'&&!running)start();
+  if(e.key.toLowerCase()==='x'&&running)stop(true);
+  if(e.key.toLowerCase()==='d'&&!running)$('demo').click();
+});
 
 </script></body></html>
