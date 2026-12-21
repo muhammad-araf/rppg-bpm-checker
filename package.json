@@ -1,0 +1,3 @@
+{"name":"rppg-bpm","version":"1.0.0","type":"module","private":true,
+ "scripts":{"build":"tsc src/rppg.ts --module es2022 --target es2022 --outDir dist --strict",
+ "test":"node tests/synthetic.test.mjs","start":"python3 -m http.server 8765"}}
