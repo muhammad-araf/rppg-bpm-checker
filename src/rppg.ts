@@ -25,6 +25,20 @@ export interface Estimate {
   totalWindows: number; supportRatio: number; chromSupport: number; fullSnrDb: number;
   diagnostics: Diagnostic[]; // ranked reasons confidence is low + next-time fixes
   reason: string; signal: number[]; spectrum: { bpm: number; power: number }[];
+  breathing: BreathingEstimate; hrv: HrvEstimate; conditions: ConditionsScore;
+  waveform: number[]; // normalized pulse waveform, downsampled for display/export
+  recoveryIndex: number | null; // EXPERIMENTAL derived index (RMSSD+HR), not medical
+}
+export interface BreathingEstimate { ratePerMin: number | null; confidence: number; snrDb: number }
+export interface HrvEstimate {
+  rmssdMs: number | null; sdnnMs: number | null; meanIbiMs: number | null;
+  beats: number; confidence: number;
+}
+export interface ConditionsScore {
+  stars: number; // 0..5 live measurement-conditions rating (Shen-style, measured)
+  score: number; // 0..100
+  light: number; position: number; stillness: number; face: number; // 0..100 each
+  label: string;
 }
 const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length);
 const std = (a: number[]) => { const m = mean(a); return Math.sqrt(mean(a.map(v => (v - m) ** 2))) || 1e-9; };
@@ -227,6 +241,107 @@ export function diagnose(f: SignalFacts, cap: CaptureMetrics = {}): Diagnostic[]
   return out.sort((a, b) => b.severity - a.severity);
 }
 
+
+// ---- v2: breathing, HRV, conditions -------------------------------------
+function peakInBand(xIn: number[], fs: number, lo: number, hi: number) {
+  const x = bandpass(detrend(xIn), fs, lo, hi), n = nextPow2(x.length * 4);
+  const re = new Array(n).fill(0), im = new Array(n).fill(0);
+  x.forEach((v, i) => re[i] = v * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / Math.max(1, x.length - 1))));
+  fft(re, im);
+  const spec: { f: number; power: number }[] = [];
+  for (let k = 0; k < n / 2; k++) { const f = k * fs / n; if (f >= lo && f <= hi) spec.push({ f, power: re[k] ** 2 + im[k] ** 2 }); }
+  if (!spec.length) return { f: 0, snrDb: -99, peakRatio: 0 };
+  let pk = 0; spec.forEach((v, i) => { if (v.power > spec[pk].power) pk = i; });
+  let sig = 0, noise = 0;
+  for (const v of spec) { if (Math.abs(v.f - spec[pk].f) <= 0.03) sig += v.power; else noise += v.power; }
+  const sorted = spec.map(v => v.power).sort((a, b) => a - b);
+  return { f: spec[pk].f, snrDb: 10 * Math.log10((sig + 1e-12) / (noise + 1e-12)),
+    peakRatio: spec[pk].power / (sorted[Math.floor(sorted.length / 2)] + 1e-12) };
+}
+// Breathing modulates face brightness/position at 0.1-0.5 Hz (6-30 /min).
+// Estimated from the slow green-channel component; honest confidence, and
+// blank when the slow peak is not prominent (never invented).
+export function breathingEstimate(samplesIn: RGB[], fs = 30): BreathingEstimate {
+  const s = resample(samplesIn, fs);
+  if (s.length < 15 * fs) return { ratePerMin: null, confidence: 0, snrDb: -99 };
+  const mg = mean(s.map(x => x.g)) || 1;
+  const slow = s.map(x => x.g / mg);
+  const pk = peakInBand(slow, fs, 0.08, 0.6);
+  const rate = pk.f * 60;
+  const confidence = Math.round(Math.max(0, Math.min(95,
+    (pk.snrDb + 4) * 9 + Math.min(25, 8 * Math.log10(Math.max(1, pk.peakRatio))))));
+  const ok = rate >= 6 && rate <= 30 && pk.snrDb > -2 && pk.peakRatio > 4;
+  return { ratePerMin: ok ? Math.round(rate * 10) / 10 : null, confidence: ok ? confidence : Math.min(confidence, 35), snrDb: pk.snrDb };
+}
+// HRV from detected pulse peaks on the bandpassed POS waveform. IBIs outside
+// median +/-30% are rejected as missed/extra beats. RMSSD/SDNN in ms with a
+// confidence from beat count vs expected beats at the estimated BPM.
+export function hrvEstimate(samplesIn: RGB[], bpm: number | null, fs = 30): HrvEstimate {
+  const s = resample(samplesIn, fs);
+  if (s.length < 15 * fs || !bpm) return { rmssdMs: null, sdnnMs: null, meanIbiMs: null, beats: 0, confidence: 0 };
+  return hrvFromSignal(bandpass(detrend(posSignal(s, fs)), fs), bpm, fs);
+}
+// HRV from an already-bandpassed pulse waveform (the cleanest window in
+// estimate(), so a motion burst elsewhere cannot inflate RMSSD).
+export function hrvFromSignal(xIn: number[], bpm: number | null, fs = 30): HrvEstimate {
+  const empty: HrvEstimate = { rmssdMs: null, sdnnMs: null, meanIbiMs: null, beats: 0, confidence: 0 };
+  if (xIn.length < 10 * fs || !bpm) return empty;
+  let x = xIn;
+  x = x.map((_, i) => mean(x.slice(Math.max(0, i - 2), Math.min(x.length, i + 3)))); // smooth peak jitter
+  const sd = std(x), minDist = Math.round(fs * 60 / Math.min(180, bpm * 1.6));
+  const peaks: number[] = [];
+  for (let i = 2; i < x.length - 2; i++) {
+    if (x[i] > 0.35 * sd && x[i] >= x[i-1] && x[i] >= x[i+1] && x[i] >= x[i-2] && x[i] >= x[i+2]) {
+      if (!peaks.length || i - peaks[peaks.length - 1] >= minDist) peaks.push(i);
+      else if (x[i] > x[peaks[peaks.length - 1]]) peaks[peaks.length - 1] = i;
+    }
+  }
+  if (peaks.length < 10) return { ...empty, beats: peaks.length };
+  let ibis = peaks.slice(1).map((v, i) => (v - peaks[i]) / fs * 1000);
+  const med = median(ibis);
+  ibis = ibis.filter(v => v > med * 0.7 && v < med * 1.3 && v >= 350 && v <= 1600);
+  if (ibis.length < 9) return { ...empty, beats: peaks.length };
+  const diffs = ibis.slice(1).map((v, i) => v - ibis[i]);
+  const rmssd = Math.sqrt(mean(diffs.map(v => v * v)));
+  const sdnn = std(ibis), meanIbi = mean(ibis);
+  const expected = x.length / fs * bpm / 60;
+  const coverage = Math.min(1, peaks.length / Math.max(1, expected));
+  const regularity = Math.max(0, 1 - sdnn / Math.max(1, meanIbi) * 3);
+  const confidence = Math.round(Math.max(0, Math.min(95, coverage * 60 + regularity * 35)));
+  return { rmssdMs: Math.round(rmssd), sdnnMs: Math.round(sdnn), meanIbiMs: Math.round(meanIbi),
+    beats: peaks.length, confidence };
+}
+// Live measurement-conditions score (stars), from measured capture metrics
+// only. Shown during the scan so the user fixes light/position/stillness
+// BEFORE wasting 30 s — the Shen-style conditions meter, but evidence-based.
+export function conditionsScore(cap: CaptureMetrics = {}): ConditionsScore {
+  const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
+  let light = 100;
+  if (cap.faceBrightness != null) {
+    if (cap.faceBrightness < 70) light -= 55; else if (cap.faceBrightness < 100) light -= 25;
+    if (cap.faceBrightness > 215) light -= 40;
+  }
+  if (cap.backgroundBrightness != null && cap.faceBrightness != null
+      && cap.backgroundBrightness > cap.faceBrightness * 1.35) light -= 35;
+  if ((cap.cheekBrightnessDiff ?? 0) > 25) light -= 20;
+  if ((cap.clippedFraction ?? 0) > 0.08) light -= 20;
+  let position = 100;
+  if (cap.faceWidthFraction != null) {
+    if (cap.faceWidthFraction < 0.28) position -= 45; else if (cap.faceWidthFraction < 0.38) position -= 15;
+    if (cap.faceWidthFraction > 0.78) position -= 30;
+  }
+  if ((cap.faceCenterOffset ?? 0) > 0.18) position -= 30;
+  let stillness = 100 - Math.min(80, (cap.motion ?? 0) * 45);
+  let face = 100 - Math.min(70, (cap.faceLostFraction ?? 0) * 220);
+  if (cap.skinFraction != null && cap.skinFraction < 0.45) face -= 30;
+  light = clamp(light); position = clamp(position); stillness = clamp(stillness); face = clamp(face);
+  const score = clamp(light * 0.35 + position * 0.2 + stillness * 0.25 + face * 0.2);
+  const stars = Math.round(score / 20 * 2) / 2;
+  const label = score >= 85 ? 'Excellent conditions' : score >= 70 ? 'Good conditions'
+    : score >= 50 ? 'Fair — fix the weakest item' : score >= 30 ? 'Poor conditions' : 'Very poor conditions';
+  return { stars, score, light, position, stillness, face, label };
+}
+
 export function estimate(samplesIn: RGB[], fs = 30, capture: CaptureMetrics = {}): Estimate {
   const s = resample(samplesIn, fs);
   const dur = s.length / fs;
@@ -293,8 +408,21 @@ export function estimate(samplesIn: RGB[], fs = 30, capture: CaptureMetrics = {}
     support, totalWindows: cands.length, supportRatio, chromSupport, dur,
   }, capture);
   const top = diagnostics[0];
+  const bpmFinal = quality === 'none' ? null : Math.round(bpmRaw);
+  const breathing = breathingEstimate(samplesIn, fs);
+  const hrv = hrvFromSignal(best.signal, bpmFinal, fs);
+  const conditions = conditionsScore(capture);
+  const wfSrc = best.signal, wfStep = Math.max(1, Math.floor(wfSrc.length / 300));
+  const wfRaw = wfSrc.filter((_, i) => i % wfStep === 0);
+  const wfMax = Math.max(...wfRaw.map(Math.abs)) || 1;
+  const waveform = wfRaw.map(v => Math.round(v / wfMax * 1000) / 1000);
+  // Experimental recovery index: transparent formula from RMSSD + resting HR
+  // only. Labelled experimental everywhere; NOT stress/BP/medical measurement.
+  const recoveryIndex = (hrv.rmssdMs != null && bpmFinal != null && hrv.confidence >= 40)
+    ? Math.max(0, Math.min(100, Math.round(35 + Math.min(45, hrv.rmssdMs * 0.7) + Math.max(-20, Math.min(20, (75 - bpmFinal) * 0.6)))))
+    : null;
   return {
-    bpm: quality === 'none' ? null : Math.round(bpmRaw),
+    bpm: bpmFinal,
     posBpm: best.posBpm, chromBpm: best.chromBpm,
     snrDb: best.snrDb, peakRatio: best.peakRatio, agreement: best.agreement,
     confidence, accepted: good, quality, windowSec: Math.round(best.dur), support,
@@ -302,8 +430,9 @@ export function estimate(samplesIn: RGB[], fs = 30, capture: CaptureMetrics = {}
     diagnostics,
     reason: good ? `Good signal (${Math.round(best.dur)}s window, ${support} windows agree)`
       : provisional ? `Low confidence${top ? ` — main reason: ${top.title.toLowerCase()}` : ''}. See "Why confidence is low" below`
-      : dur < 8 ? 'Keep measuring (need 8s+ of face)'
+      : dur < 8 ? 'Collecting pulse signal — keep still (first estimate at ~8s)'
       : `No repeatable pulse peak yet${top ? ` — main reason: ${top.title.toLowerCase()}` : ''}. See "Why confidence is low" below`,
     signal: best.signal, spectrum: best.spectrum,
+    breathing, hrv, conditions, waveform, recoveryIndex,
   };
 }

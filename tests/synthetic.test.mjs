@@ -87,4 +87,31 @@ for(let seed=1;seed<=40;seed++){const rnd=rng(seed*104729);
 console.log(`pure noise shown ${noiseShown}/40 ${noiseShown<=4?'PASS':'FAIL'}`);
 if(noiseShown>4)fail++;
 console.log(fail?`${fail} TOTAL FAILURES`:'ALL PASS (incl. regression)');
+
+// --- v2: breathing + HRV + conditions ---
+{
+  // 72 BPM pulse + 15 breaths/min slow modulation
+  const rnd=rng(12345),trace=[];
+  for(let i=0;i<900;i++){const t=i/30;
+    const p=Math.sin(2*Math.PI*72/60*t)+.3*Math.sin(4*Math.PI*72/60*t+.6);
+    const br=1+0.03*Math.sin(2*Math.PI*15/60*t);
+    trace.push({t,r:(165-1.0*p)*br+0.4*rnd(),g:(120-2.0*p)*br+0.4*rnd(),b:(95-0.6*p)*br+0.4*rnd()});}
+  const e=estimate(trace,30,{faceBrightness:150,backgroundBrightness:130,faceWidthFraction:.45,faceCenterOffset:.03,motion:.1,skinFraction:.9,cheekBrightnessDiff:4,fps:30,faceLostFraction:0});
+  const okBr=e.breathing.ratePerMin!=null&&Math.abs(e.breathing.ratePerMin-15)<=2;
+  console.log(`v2 breathing true=15 est=${e.breathing.ratePerMin} conf=${e.breathing.confidence} ${okBr?'PASS':'FAIL'}`);
+  if(!okBr)fail++;
+  const okHrv=e.hrv.rmssdMs!=null&&e.hrv.beats>=25;
+  console.log(`v2 HRV rmssd=${e.hrv.rmssdMs}ms sdnn=${e.hrv.sdnnMs}ms beats=${e.hrv.beats} conf=${e.hrv.confidence} ${okHrv?'PASS':'FAIL'}`);
+  if(!okHrv)fail++;
+  const okCond=e.conditions.stars>=4&&e.conditions.score>=80;
+  console.log(`v2 conditions good stars=${e.conditions.stars} score=${e.conditions.score} ${okCond?'PASS':'FAIL'}`);
+  if(!okCond)fail++;
+  const bad=estimate(trace,30,{faceBrightness:80,backgroundBrightness:200,faceWidthFraction:.2,faceCenterOffset:.25,motion:1.8,skinFraction:.3,cheekBrightnessDiff:40,fps:15,faceLostFraction:.3});
+  const okBad=bad.conditions.stars<=2;
+  console.log(`v2 conditions bad stars=${bad.conditions.stars} score=${bad.conditions.score} ${okBad?'PASS':'FAIL'}`);
+  if(!okBad)fail++;
+  console.log(`v2 waveform pts=${e.waveform.length} recovery=${e.recoveryIndex}`);
+  if(e.waveform.length<100)fail++;
+}
+console.log(fail?`FAILURES: ${fail}`:'V2 ALL PASS');
 process.exit(fail?1:0);

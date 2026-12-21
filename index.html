@@ -1,65 +1,104 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Webcam Pulse (rPPG) — BPM</title>
+<title>PulseScan — Honest Webcam Vitals (rPPG) v2</title>
+<meta name="description" content="30-second on-device face scan: heart rate, breathing, HRV and signal quality with honest confidence. No fake BP/BMI.">
 <style>
-:root{--ink:#101613;--paper:#f4f1ea;--card:#fffdf8;--line:#ddd6c7;--green:#0c4a38;--coral:#e4572e;--muted:#6d7268}
-*{box-sizing:border-box}body{margin:0;font-family:Georgia,'Times New Roman',serif;background:var(--paper);color:var(--ink)}
-header{background:var(--ink);color:#f4f1ea;padding:20px 24px 18px;border-bottom:6px solid var(--coral);display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap}
-header h1{margin:0;font-size:30px;letter-spacing:-.5px;font-weight:700}
-header h1 span{color:var(--coral)}
-header p{margin:5px 0 0;opacity:.82;font-size:14px;font-family:system-ui,sans-serif}
-.badge{font-family:ui-monospace,Menlo,monospace;font-size:12px;border:1px solid #4a554d;border-radius:99px;padding:7px 12px;color:#cfd8cf;white-space:nowrap}
-main{max-width:1120px;margin:0 auto;padding:20px 16px 28px;display:grid;grid-template-columns:1.35fr 1fr;gap:18px}
-@media(max-width:840px){main{grid-template-columns:1fr}header h1{font-size:25px}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:18px;box-shadow:6px 6px 0 #e7e0cf}
-.card h3{margin:18px 0 6px;font-size:17px}
-.stage{position:relative;background:#0b0e0c;border-radius:4px;overflow:hidden;aspect-ratio:4/3;outline:1px solid var(--ink)}
-.stage:before{content:"FACE IN FRAME · STAY STILL";position:absolute;z-index:3;left:12px;bottom:10px;font-family:ui-monospace,monospace;font-size:11px;letter-spacing:1.5px;color:#fff;background:rgba(16,22,19,.72);padding:5px 8px;border-radius:3px}
+:root{--ink:#0a1512;--teal:#0c4a38;--mint:#b9f0c9;--coral:#e4572e;--paper:#f6f3ec;--card:#fffdf8;--line:#ddd6c7;--muted:#687066;--gold:#e8a13a}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:var(--paper);color:var(--ink)}
+header{background:linear-gradient(135deg,#08120f,#0c4a38);color:#f4f1ea;padding:18px 24px;border-bottom:5px solid var(--coral);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;position:sticky;top:0;z-index:20}
+header h1{margin:0;font-family:Georgia,serif;font-size:29px;letter-spacing:-.5px}header h1 span{color:var(--coral)}
+header p{margin:4px 0 0;opacity:.85;font-size:13.5px}
+nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}nav a{color:#e9f5ec;text-decoration:none;font-size:13.5px;font-weight:600;padding:8px 12px;border-radius:99px}nav a:hover{background:rgba(255,255,255,.12)}
+.badge{font-family:ui-monospace,Menlo,monospace;font-size:12px;border:1px solid #4a6a5c;border-radius:99px;padding:7px 12px;color:var(--mint);white-space:nowrap}
+.hero{max-width:1180px;margin:0 auto;padding:26px 16px 4px;display:grid;grid-template-columns:1.5fr 1fr;gap:18px;align-items:end}
+.hero h2{font-family:Georgia,serif;font-size:clamp(28px,4.4vw,46px);line-height:1.05;margin:0;letter-spacing:-1px}
+.hero h2 em{color:var(--teal);font-style:normal;border-bottom:5px solid var(--mint)}
+.hero p{color:#4c554c;line-height:1.6;margin:10px 0 0;max-width:62ch}
+.hero .honest{background:var(--ink);color:#eaf6ee;border-radius:14px;padding:16px 18px;line-height:1.55;font-size:14px}
+.hero .honest b{color:var(--mint)}
+main{max-width:1180px;margin:0 auto;padding:18px 16px 10px;display:grid;grid-template-columns:1.3fr 1fr;gap:18px}
+@media(max-width:900px){main,.hero{grid-template-columns:1fr}header{position:static}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 10px 30px rgba(16,22,19,.07)}
+.card h3{margin:18px 0 6px;font-size:17px;font-family:Georgia,serif}
+.stage{position:relative;background:#0b0e0c;border-radius:14px;overflow:hidden;aspect-ratio:4/3;outline:1px solid var(--ink)}
+.stage:before{content:"FACE IN FRAME · STAY STILL";position:absolute;z-index:5;left:12px;bottom:10px;font-family:ui-monospace,monospace;font-size:11px;letter-spacing:1.5px;color:#fff;background:rgba(10,21,18,.72);padding:5px 8px;border-radius:6px}
 video,canvas#overlay,img#photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-video{transform:scaleX(-1)}canvas#overlay{transform:scaleX(-1);pointer-events:none}
-img#photo{z-index:2;display:none}
+video{transform:scaleX(-1)}canvas#overlay{transform:scaleX(-1);pointer-events:none;z-index:2}
+img#photo{z-index:3;display:none}
 .stage.done:before{content:"YOUR PHOTO · MEASUREMENT COMPLETE"}
-#resultBadge{position:absolute;z-index:4;right:12px;bottom:12px;display:none;background:rgba(16,22,19,.88);color:#f4f1ea;border:1px solid rgba(244,241,234,.35);border-left:5px solid var(--coral);border-radius:4px;padding:10px 14px;font-family:system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.oval{position:absolute;z-index:4;left:50%;top:47%;width:46%;height:72%;transform:translate(-50%,-50%);border:2.5px dashed rgba(185,240,201,.85);border-radius:50%;pointer-events:none;box-shadow:0 0 0 999px rgba(6,14,11,.14) inset}
+.stage.done .oval{display:none}
+.cond{position:absolute;z-index:6;top:10px;left:50%;transform:translateX(-50%);text-align:center;color:#fff;background:rgba(10,21,18,.66);backdrop-filter:blur(6px);padding:7px 16px;border-radius:99px;font-size:11px;letter-spacing:2px;font-family:ui-monospace,monospace;white-space:nowrap}
+.cond .stars{font-size:17px;letter-spacing:3px;color:var(--gold);display:block;line-height:1.15}
+.count{position:absolute;z-index:6;top:10px;right:10px;width:58px;height:58px;border-radius:50%;background:conic-gradient(var(--coral) calc(var(--p,0)*1%),rgba(255,255,255,.18) 0);display:none;align-items:center;justify-content:center;color:#fff;font-family:ui-monospace,monospace;font-weight:800}
+.count i{width:44px;height:44px;border-radius:50%;background:rgba(10,21,18,.88);display:flex;align-items:center;justify-content:center;font-style:normal;font-size:17px}
+#resultBadge{position:absolute;z-index:7;right:12px;bottom:12px;display:none;background:rgba(10,21,18,.9);color:#f4f1ea;border:1px solid rgba(244,241,234,.35);border-left:5px solid var(--coral);border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(0,0,0,.28)}
 #resultBadge b{font-family:ui-monospace,Menlo,monospace;font-size:34px;line-height:1}
 #resultBadge span{display:block;font-size:11px;letter-spacing:1.6px;text-transform:uppercase;opacity:.82;margin-top:3px}
 #retake{display:none}
-@media(max-width:600px){#resultBadge{top:12px;bottom:auto;padding:8px 11px}#resultBadge b{font-size:27px}.stage.done:before{font-size:10px;letter-spacing:1px}}
-button{background:var(--coral);color:#fff;border:0;border-radius:99px;padding:13px 20px;font-size:15px;font-weight:700;cursor:pointer;font-family:system-ui,sans-serif}
-button:hover{background:#c9451f}button.secondary{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
-button.secondary:hover{background:#eee8da}button:disabled{opacity:.45;cursor:default}
+button{background:var(--coral);color:#fff;border:0;border-radius:99px;padding:13px 20px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
+button:hover{background:#c9451f}button:focus-visible,a:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.secondary{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}button.secondary:hover{background:#eee8da}
+button.mint{background:var(--mint);color:var(--ink)}button:disabled{opacity:.45;cursor:default}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
 .reading{display:flex;align-items:baseline;gap:10px;border-bottom:2px solid var(--ink);padding-bottom:8px}
 .kicker{font-family:ui-monospace,monospace;font-size:11px;letter-spacing:2.5px;color:var(--coral);font-weight:700}
 .bpm{font-family:ui-monospace,Menlo,monospace;font-size:92px;font-weight:800;line-height:.95;letter-spacing:-4px}
 .unit{font-family:ui-monospace,monospace;font-size:17px;color:var(--muted)}
-.bar{height:8px;background:#e7e0cf;border-radius:99px;overflow:hidden;margin-top:8px}
-.bar i{display:block;height:100%;background:var(--coral);width:0;transition:width .4s}
-.q{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14.5px;font-family:system-ui,sans-serif}
+.bar{height:8px;background:#e7e0cf;border-radius:99px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--coral);width:0;transition:width .4s}
+.q{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14.5px}
 .q b{font-family:ui-monospace,monospace;font-weight:600;text-align:right}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#c9c2b2;margin-right:8px}
-.good{background:#1a9e6b}.warn{background:#e8a13a}.bad{background:#d64545}
-#graph{width:100%;height:128px;background:#101613;border-radius:4px;margin:12px 0 4px}
-.small{font-size:13.5px;color:#555a50;line-height:1.55;font-family:system-ui,sans-serif}
-ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-serif;font-size:14.5px}
-#status{font-weight:700;margin:12px 0 4px;font-family:system-ui,sans-serif}
-#verdict{font-size:15px;color:var(--ink);margin:10px 0 0}
-#why{display:none;margin-top:16px;border:1.5px solid var(--coral);border-radius:4px;padding:14px 16px;background:#fff7ef}
-#why h3{margin:0 0 4px;font-size:18px}
-#why .why-sub{margin:0 0 10px}
-#whyList{margin:0;padding:0;list-style:none;counter-reset:why}
-#whyList li{counter-increment:why;padding:10px 0 10px 38px;position:relative;border-top:1px dashed #e3c9b8;font-family:system-ui,sans-serif;font-size:14px;line-height:1.5}
+.good{background:#1a9e6b}.warn{background:var(--gold)}.bad{background:#d64545}
+#graph{width:100%;height:128px;background:#0a1512;border-radius:10px;margin:12px 0 4px}
+.small{font-size:13.5px;color:#555a50;line-height:1.55}
+ul{margin:8px 0;padding-left:19px;line-height:1.65;font-size:14.5px}
+#status{font-weight:700;margin:12px 0 4px}#verdict{font-size:15px;margin:10px 0 0}
+#why{display:none;margin-top:16px;border:1.5px solid var(--coral);border-radius:12px;padding:14px 16px;background:#fff7ef}
+#why h3{margin:0 0 4px}#whyList{margin:0;padding:0;list-style:none;counter-reset:why}
+#whyList li{counter-increment:why;padding:10px 0 10px 38px;position:relative;border-top:1px dashed #e3c9b8;font-size:14px;line-height:1.5}
 #whyList li:before{content:counter(why);position:absolute;left:0;top:9px;width:26px;height:26px;border-radius:50%;background:var(--coral);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13px}
-#whyList b{display:block;font-size:15px}
-#whyList .evidence{color:#555a50}
-#whyList .fix{display:block;margin-top:3px;font-weight:700;color:var(--green)}
+#whyList b{display:block;font-size:15px}#whyList .evidence{color:#555a50}
+#whyList .fix{display:block;margin-top:3px;font-weight:700;color:var(--teal)}
 .steps{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
 .steps span{font-family:ui-monospace,monospace;font-size:11.5px;border:1px solid var(--line);border-radius:99px;padding:6px 10px;background:#fff}
 .steps b{color:var(--coral)}
+.mini{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.mini div{background:#f1f6f0;border:1px solid #d8e6d8;border-radius:12px;padding:11px 13px}
+.mini small{display:block;font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);font-weight:700}
+.mini b{font-family:ui-monospace,monospace;font-size:23px}
+section.wide{max-width:1180px;margin:0 auto;padding:8px 16px 18px;scroll-margin-top:96px}
+#results{display:none}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}.bpm{font-size:72px}.cond{max-width:94%;font-size:9px;letter-spacing:1px;padding:6px 10px}.count{width:48px;height:48px}.count i{width:36px;height:36px;font-size:14px}header h1{font-size:24px}}
+.metric{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px}
+.metric small{display:block;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);font-weight:800}
+.metric b{font-family:ui-monospace,monospace;font-size:36px;line-height:1.15}
+.metric span{color:var(--muted);font-size:13px}.metric p{margin:6px 0 0;font-size:12.5px;color:#555a50;line-height:1.45}
+.metric.hero-m{background:var(--ink);color:#f4f1ea}.metric.hero-m small{color:var(--mint)}.metric.hero-m p{color:#c9d6cc}
+.metric.no{background:#fdf1ec;border-style:dashed}
+#wave{width:100%;height:110px;background:#0a1512;border-radius:12px;margin-top:12px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:12px;display:block;overflow-x:auto}
+th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+th{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)}
+.hist{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:800px){.hist{grid-template-columns:1fr}}
+#trend{width:100%;height:150px;background:#fff;border:1px solid var(--line);border-radius:12px}
+label.chk{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:10px}
+footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);font-size:13px;line-height:1.6}
+@media print{header,.hero,main,#compare,#historySec,footer,.row{display:none!important}#results{display:block!important}}
 </style></head><body>
-<header><div><h1>Webcam Pulse <span>·</span> rPPG BPM</h1><p>Camera colour changes → pulse signal → beats per minute. Video never leaves this device.</p></div><div class="badge">POS + CHROM · 30s · on-device · <span id="version">v1.1</span></div></header>
-<main>
-<section class="card">
- <div class="stage" id="stage"><video id="video" playsinline muted></video><img id="photo" alt="Your captured photo at the end of the measurement"><canvas id="overlay"></canvas><div id="resultBadge"><b id="badgeBpm">--</b><span id="badgeLabel">BPM · complete</span></div></div>
+<header><div><h1>Pulse<span>Scan</span> · rPPG</h1><p>30-second face scan. Video never leaves this device.</p></div>
+<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.0</span></span></nav></header>
+<div class="hero"><div><h2>Real vitals from a face scan — <em>only what the camera can honestly measure.</em></h2>
+<p>Heart rate, breathing rate, HRV and signal quality in 30 seconds, with live measurement-condition stars so you fix light and position <b>before</b> the scan, not after a bad result.</p></div>
+<div class="honest"><b>Our honesty advantage:</b> big platforms advertise 30–100+ markers including blood pressure and BMI. FDA clearances in this field cover pulse + breathing. We show measured metrics with confidence — and label BP / BMI / SpO<sub>2</sub> as <b>not measured</b>, never invented.</div></div>
+<main id="scan">
+<section class="card" aria-label="Face scan">
+ <div class="stage" id="stage"><video id="video" playsinline muted></video>
+<div class="cond" id="condBox">MEASUREMENT CONDITIONS<span class="stars" id="condStars" aria-live="polite">☆☆☆☆☆</span><span id="condLabel">Start camera to rate conditions</span></div>
+<div class="oval" aria-hidden="true"></div>
+<div class="count" id="countRing" aria-hidden="true"><i id="countNum">30</i></div><img id="photo" alt="Your captured photo at the end of the measurement"><canvas id="overlay"></canvas><div id="resultBadge"><b id="badgeBpm">--</b><span id="badgeLabel">BPM · complete</span></div></div>
  <div class="row"><button id="start">Start camera &amp; measure</button>
  <button id="stop" class="secondary" disabled>Stop</button>
  <button id="retake">Retake / measure again</button>
@@ -78,7 +117,13 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-se
  <div class="kicker">HEART RATE — LIVE</div>
  <div class="reading"><span class="bpm" id="bpm">--</span> <span class="unit">BPM</span></div>
  <p id="verdict" class="small">No measurement yet.</p>
- <canvas id="graph" width="640" height="160"></canvas>
+ <canvas id="graph" width="640" height="160" aria-label="Live pulse waveform"></canvas>
+<div class="mini">
+<div><small>Breathing (est.)</small><b id="liveBreath">—</b> <span>/min</span></div>
+<div><small>HRV RMSSD (est.)</small><b id="liveHrv">—</b> <span>ms</span></div>
+<div><small>Conditions</small><b id="liveCond">—</b> <span>/100</span></div>
+<div><small>Signal quality</small><b id="liveQual">—</b></div>
+</div>
  <div class="q"><span><span class="dot" id="qFace"></span>Face / ROI</span><b id="vFace">—</b></div>
  <div class="q"><span><span class="dot" id="qLight"></span>Light / skin pixels</span><b id="vLight">—</b></div>
  <div class="q"><span><span class="dot" id="qMotion"></span>Stillness</span><b id="vMotion">—</b></div>
@@ -92,8 +137,47 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-se
  <p class="small"><b>Honest accuracy:</b> 100% is not possible with any webcam method. Controlled, still, bright light: typically ±1–3 BPM. Normal home use: ±2–5 BPM. Motion or poor light: low-confidence estimate, marked with ~.</p>
  <p class="small"><b>Not a medical device.</b> General wellness only — not for diagnosis or treatment. Consult a healthcare professional for health concerns.</p>
 </section></main>
+
+<section class="wide" id="results" aria-label="Your results"><div class="card">
+<div class="kicker">YOUR RESULTS</div>
+<h3 style="font-size:26px;margin:6px 0 0">View results</h3>
+<p class="small" id="resultSummary">Complete a scan to see your dashboard.</p>
+<div class="grid" id="metricGrid"></div>
+<canvas id="wave" width="1000" height="180" aria-label="Pulse waveform"></canvas>
+<p class="small">Pulse waveform from the cleanest window. HRV is estimated from detected beats in a 30 s scan — useful for trends, not diagnosis. Recovery index is an <b>experimental</b> transparent formula from RMSSD + heart rate only; it is not a stress or medical measurement.</p>
+<label class="chk"><input type="checkbox" id="sharePhoto" checked> Include my photo on the downloadable result card (photo stays on this device)</label>
+<div class="row">
+<button id="dlCard" class="mint">Download result card (PNG)</button>
+<button id="dlJson" class="secondary">Export JSON</button>
+<button id="dlCsv" class="secondary">Export CSV</button>
+<button id="printBtn" class="secondary">Print / PDF</button>
+</div></div></section>
+
+<section class="wide" id="historySec" aria-label="History"><div class="card">
+<div class="kicker">ON THIS DEVICE ONLY</div><h3 style="font-size:24px;margin:6px 0 0">History &amp; trend</h3>
+<div class="hist"><div><canvas id="trend" width="640" height="220" aria-label="Heart rate trend"></canvas>
+<p class="small">Heart-rate trend from saved scans (browser local storage, never uploaded).</p></div>
+<div><div id="histList" class="small">No saved scans yet.</div>
+<div class="row"><button id="clearHist" class="secondary">Clear history</button></div></div></div>
+</div></section>
+
+<section class="wide" id="compare" aria-label="Competitor comparison"><div class="card">
+<div class="kicker">FULL ANALYSIS</div><h3 style="font-size:24px;margin:6px 0 0">How PulseScan compares</h3>
+<p class="small">Public claims checked Dec 2026. “Cleared” means FDA 510(k) / CE medical scope found in public sources; marketing lists are wider than cleared scope for every vendor.</p>
+<table><thead><tr><th>System</th><th>Scan</th><th>Advertised</th><th>Cleared / certified</th><th>PulseScan difference</th></tr></thead><tbody>
+<tr><td><b>Shen.AI</b></td><td>30 s wellness / 60 s medical</td><td>30+ markers incl. BP, BMI, stress</td><td>CE Class IIa: HR, HRV, breathing, BP (EU)</td><td>Free, no SDK fee (€500–1,500/mo there); we refuse uncalibrated BP</td></tr>
+<tr><td><b>Binah.ai</b></td><td>35–60 s</td><td>HR, HRV, BP, SpO<sub>2</sub>, stress</td><td>Wellness positioning</td><td>Open in browser, reasons for low confidence shown</td></tr>
+<tr><td><b>FaceHeart</b></td><td>~50 s</td><td>HR, RR, BP, SpO<sub>2</sub>, AFib…</td><td>FDA: HR + breathing</td><td>30 s, provisional reading instead of blank</td></tr>
+<tr><td><b>NuraLogix Anura</b></td><td>30 s, cloud</td><td>100+ parameters / risk scores</td><td>FDA: pulse + breathing</td><td>100% on-device, no cloud video, no account</td></tr>
+<tr><td><b>Philips rPPG</b></td><td>Continuous, 1–5 m</td><td>HR + breathing</td><td>IP licensing, no public clearance found</td><td>Anyone can use it now, free, with export + history</td></tr>
+<tr><td><b>PulseScan v2</b></td><td><b>30 s guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
+</tbody></table>
+<p class="small">Full competitor report with sources and roadmap is in the project repo (COMPETITOR_ANALYSIS.md).</p>
+</div></section>
+<footer><b>Not a medical device.</b> General wellness only. Camera heart-rate accuracy: still/bright ±1–3 BPM, normal home ±2–5 BPM, poor conditions low-confidence or no reading. Blood pressure, BMI and SpO<sub>2</sub> are not measured by this app. Consult a healthcare professional for health concerns.</footer>
+
 <script type="module">
-import { estimate } from './dist/rppg.js?v=20261221b';
+import { estimate, conditionsScore } from './dist/rppg.js?v=20261221c';
 const $=id=>document.getElementById(id);
 const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
@@ -162,7 +246,7 @@ function sampleROI(polys){
     const x0=Math.max(0,Math.floor(Math.min(...xs))),x1=Math.min(319,Math.ceil(Math.max(...xs)));
     const y0=Math.max(0,Math.floor(Math.min(...ys))),y1=Math.min(239,Math.ceil(Math.max(...ys)));
     let rn=0,rt=0,rb=0,rfn=0;
-    for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
+    for(let y=y0;y<y1;y+=3)for(let x=x0;x<x1;x+=3){
       if(!inPoly(x,y,p))continue; total++;rt++;
       const i=(y*320+x)*4,r=img[i],g=img[i+1],b=img[i+2];
       const lum=0.2126*r+0.7152*g+0.0722*b;bright+=lum;rb+=lum;AR+=r;AG+=g;AB+=b;
@@ -356,7 +440,7 @@ function startWatchdog(){
   },1000);
 }
 async function start(){
-  lastMode='camera';clearPhoto();
+  lastMode='camera';clearPhoto();resultSaved=false;showCountdown(0);
   $('start').disabled=true;$('status').textContent='Loading face tracker…';
   await loadLandmarker();
   try{stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'},audio:false});}
@@ -372,7 +456,7 @@ function stop(done,completed=false){
   running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);clearInterval(watchdog);
   let e=null;
   if(samples.length>240){e=estimate(samples,30,captureMetrics());show(e,30);}
-  if(completed)capturePhoto(e); // click the photo BEFORE the camera tracks stop
+  if(completed){capturePhoto(e);showCountdown(null);renderResults(e);} // photo BEFORE tracks stop
   if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
   $('start').disabled=false;$('stop').disabled=true;
   if(e){
@@ -387,7 +471,7 @@ $('retake').onclick=()=>{clearPhoto();if(lastMode.startsWith('demo'))$('demo').c
 $('demo').onclick=()=>{ // synthetic signal through the same pipeline, for testing without a camera
   // ?demo=low replays a screenshot-class trace: 77 BPM, heavy noise, backlight.
   const lowDemo=new URLSearchParams(location.search).get('demo')==='low';
-  lastMode=lowDemo?'demo-low':'demo';clearPhoto();
+  lastMode=lowDemo?'demo-low':'demo';clearPhoto();resultSaved=false;showCountdown(0);
   stop(false);samples=[];bpmHist=[];bestSoFar=null;resetCapture();let i=0;const bpm=lowDemo?77:72;let ds=lowDemo?7*99991:42;
   const drnd=lowDemo?()=>{ds|=0;ds=ds+0x6D2B79F5|0;let t=Math.imul(ds^ds>>>15,1|ds);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296-.5}
     :()=>{ds=(ds*1103515245+12345)%2147483648;return ds/2147483648-0.5};
@@ -397,12 +481,133 @@ $('demo').onclick=()=>{ // synthetic signal through the same pipeline, for testi
     if(lowDemo){demoPhase+=2*Math.PI*77/60/30;const p=Math.sin(demoPhase)+.3*Math.sin(2*demoPhase+.6);
       const illum=1+.04*Math.sin(2*Math.PI*.08*t)+0*drnd();
       samples.push({t,r:(165-1.2*.3*p)*illum+5*drnd(),g:(120-2.2*.3*p)*illum+5*drnd(),b:(95-.7*.3*p)*illum+5*drnd()});}
-    else{const p=Math.sin(2*Math.PI*bpm/60*t);
+    else{const p=Math.sin(2*Math.PI*bpm/60*t);const br=1+0.03*Math.sin(2*Math.PI*15/60*t);
       const burst=(t>12&&t<18)?5*Math.sin(2*Math.PI*2.1*t):0; // motion burst, like real use
-      samples.push({t,r:180-1.2*p+burst+1.5*drnd(),g:130-2.2*p+1.4*burst+1.5*drnd(),b:105-0.7*p+1.1*burst+1.5*drnd()});}
+      samples.push({t,r:(180-1.2*p+burst)*br+1.5*drnd(),g:(130-2.2*p+1.4*burst)*br+1.5*drnd(),b:(105-0.7*p+1.1*burst)*br+1.5*drnd()});}
     i++}
     const el=i/30;if(samples.length>240)show(estimate(samples,30,captureMetrics()),el);
-    if(el>=30){const e=estimate(samples,30,captureMetrics());show(e,30);capturePhoto(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
+    if(el>=30){const e=estimate(samples,30,captureMetrics());show(e,30);capturePhoto(e);showCountdown(null);renderResults(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
   },100);
 };
+
+// ---- v2: conditions stars, countdown, results dashboard, history, export ----
+let lastResult=null, resultSaved=false;
+function starText(stars){let out='';for(let i=1;i<=5;i++)out+=stars>=i?'★':stars>=i-0.5?'⯨':'☆';return out}
+function showConditions(c){
+  $('condStars').textContent=starText(c.stars);
+  $('condLabel').textContent=c.label+' · '+c.score+'/100';
+  $('liveCond').textContent=c.score;
+}
+function showCountdown(elapsed){
+  const ring=$('countRing');
+  if(elapsed==null){ring.style.display='none';return}
+  ring.style.display='flex';
+  ring.style.setProperty('--p',Math.min(100,elapsed/30*100));
+  $('countNum').textContent=Math.max(0,Math.ceil(30-elapsed));
+}
+const _show=show;
+show=function(e,elapsed){
+  _show(e,elapsed);showConditions(e.conditions);showCountdown(elapsed>=30?null:elapsed);
+  $('liveBreath').textContent=e.breathing.ratePerMin!=null?e.breathing.ratePerMin:'—';
+  $('liveHrv').textContent=e.hrv.rmssdMs!=null?e.hrv.rmssdMs:'—';
+  $('liveQual').textContent=e.quality==='good'?'Good':e.quality==='provisional'?'Low ~':'—';
+};
+function metricCard(label,value,unit,note,cls=''){
+  return `<div class="metric ${cls}"><small>${label}</small><b>${value}</b> <span>${unit}</span><p>${note}</p></div>`;
+}
+function drawWave(wf){
+  const c=$('wave'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
+  if(!wf||wf.length<10)return;
+  x.strokeStyle='#b9f0c9';x.lineWidth=3;x.beginPath();
+  wf.forEach((v,i)=>{const px=i/(wf.length-1)*c.width,py=c.height/2-v*c.height*0.42;i?x.lineTo(px,py):x.moveTo(px,py)});
+  x.stroke();
+}
+function renderResults(e){
+  if(!e)return;lastResult={at:new Date().toISOString(),mode:lastMode,
+    bpm:e.bpm,quality:e.quality,confidence:e.confidence,
+    breathing:e.breathing,hrv:e.hrv,conditions:e.conditions,
+    recoveryIndex:e.recoveryIndex,snrDb:Math.round(e.snrDb*10)/10,
+    posBpm:Math.round(e.posBpm),chromBpm:Math.round(e.chromBpm),waveform:e.waveform};
+  $('results').style.display='block';
+  $('resultSummary').textContent=(e.bpm!=null
+    ?`Heart rate ${e.quality==='provisional'?'~':''}${e.bpm} BPM (${e.quality==='good'?'good signal':'low confidence — see why panel above'}). `
+    :'No repeatable pulse found — fix the why-low reasons and retry. ')
+    +`Conditions ${e.conditions.stars}★ (${e.conditions.score}/100).`;
+  $('metricGrid').innerHTML=[
+    metricCard('Heart rate',e.bpm!=null?(e.quality==='provisional'?'~':'')+e.bpm:'--','BPM',
+      `POS ${e.posBpm.toFixed(0)} / CHROM ${e.chromBpm.toFixed(0)} · SNR ${e.snrDb.toFixed(1)} dB`,'hero-m'),
+    metricCard('Breathing rate',e.breathing.ratePerMin!=null?e.breathing.ratePerMin:'—','/min',
+      e.breathing.ratePerMin!=null?`Estimated from slow signal · confidence ${e.breathing.confidence}%`:'Not prominent enough to estimate honestly'),
+    metricCard('HRV · RMSSD',e.hrv.rmssdMs!=null?e.hrv.rmssdMs:'—','ms',
+      e.hrv.rmssdMs!=null?`SDNN ${e.hrv.sdnnMs} ms · ${e.hrv.beats} beats · confidence ${e.hrv.confidence}%`:'Needs a cleaner pulse waveform'),
+    metricCard('Confidence',e.confidence,'%',e.quality==='good'?'Trusted reading':e.quality==='provisional'?'Provisional — fix why-low reasons':'No reading'),
+    metricCard('Conditions',e.conditions.stars+'★','/ 5',
+      `Light ${e.conditions.light} · Position ${e.conditions.position} · Stillness ${e.conditions.stillness} · Face ${e.conditions.face}`),
+    metricCard('Recovery index (experimental)',e.recoveryIndex!=null?e.recoveryIndex:'—','/100',
+      'Transparent formula from RMSSD + heart rate only. Not stress, not medical.'),
+    metricCard('Blood pressure','Not measured','','Camera BP needs calibration + clinical validation. We will not invent 118/73.','no'),
+    metricCard('BMI · SpO₂','Not measured','','BMI needs height/weight; SpO₂ needs calibrated optics. Not guessed from a face.','no'),
+  ].join('');
+  drawWave(e.waveform);
+  if(!resultSaved&&e.bpm!=null){resultSaved=true;saveHistory(lastResult);}
+  $('results').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function loadHistory(){try{return JSON.parse(localStorage.getItem('pulsescan-history')||'[]')}catch{return[]}}
+function saveHistory(r){
+  const h=loadHistory();h.unshift({at:r.at,bpm:r.bpm,quality:r.quality,confidence:r.confidence,
+    breathing:r.breathing.ratePerMin,rmssd:r.hrv.rmssdMs,conditions:r.conditions.score});
+  localStorage.setItem('pulsescan-history',JSON.stringify(h.slice(0,50)));renderHistory();
+}
+function renderHistory(){
+  const h=loadHistory(),list=$('histList');
+  list.innerHTML=h.length?h.slice(0,8).map(r=>
+    `<div class="q"><span>${new Date(r.at).toLocaleString()}</span><b>${r.quality==='provisional'?'~':''}${r.bpm} BPM · ${r.breathing??'—'}/min · RMSSD ${r.rmssd??'—'}ms</b></div>`).join('')
+    :'No saved scans yet.';
+  const c=$('trend'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
+  const pts=[...h].reverse().filter(r=>r.bpm!=null);
+  if(pts.length<2){x.fillStyle='#687066';x.font='15px system-ui';x.fillText('Complete 2+ scans to see your trend.',18,40);return}
+  const vals=pts.map(r=>r.bpm),lo=Math.min(...vals)-5,hi=Math.max(...vals)+5;
+  x.strokeStyle='#0c4a38';x.lineWidth=3;x.beginPath();
+  pts.forEach((r,i)=>{const px=24+i/(pts.length-1)*(c.width-48),py=c.height-24-(r.bpm-lo)/(hi-lo)*(c.height-48);
+    i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();
+  x.fillStyle='#e4572e';pts.forEach((r,i)=>{const px=24+i/(pts.length-1)*(c.width-48),
+    py=c.height-24-(r.bpm-lo)/(hi-lo)*(c.height-48);x.beginPath();x.arc(px,py,5,0,7);x.fill()});
+}
+function download(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+$('dlJson').onclick=()=>lastResult&&download('pulsescan-result.json',new Blob([JSON.stringify(lastResult,null,2)],{type:'application/json'}));
+$('dlCsv').onclick=()=>{if(!lastResult)return;const r=lastResult;
+  const csv='time,bpm,quality,confidence,breathing_per_min,rmssd_ms,sdnn_ms,conditions_score,snr_db\n'
+   +[r.at,r.bpm??'',r.quality,r.confidence,r.breathing.ratePerMin??'',r.hrv.rmssdMs??'',r.hrv.sdnnMs??'',r.conditions.score,r.snrDb].join(',');
+  download('pulsescan-result.csv',new Blob([csv],{type:'text/csv'}))};
+$('printBtn').onclick=()=>window.print();
+$('clearHist').onclick=()=>{localStorage.removeItem('pulsescan-history');renderHistory()};
+$('dlCard').onclick=()=>{
+  if(!lastResult)return;const r=lastResult,c=document.createElement('canvas');c.width=1080;c.height=1350;
+  const x=c.getContext('2d');x.fillStyle='#0a1512';x.fillRect(0,0,1080,1350);
+  x.fillStyle='#e4572e';x.fillRect(0,0,1080,16);
+  x.fillStyle='#f4f1ea';x.font='700 54px Georgia,serif';x.fillText('PulseScan result',64,110);
+  x.font='28px system-ui';x.fillStyle='#b9f0c9';
+  x.fillText(new Date(r.at).toLocaleString()+' · honest on-device rPPG',64,158);
+  const drawMetrics=(y)=>{
+    x.fillStyle='#f4f1ea';x.font='800 150px ui-monospace,monospace';
+    x.fillText((r.quality==='provisional'?'~':'')+(r.bpm??'--')+' BPM',64,y);
+    x.font='36px system-ui';x.fillStyle='#dfe9df';
+    x.fillText(`Breathing ${r.breathing.ratePerMin??'—'}/min · HRV RMSSD ${r.hrv.rmssdMs??'—'} ms`,64,y+80);
+    x.fillText(`Confidence ${r.confidence}% · Conditions ${r.conditions.stars}★`,64,y+140);
+    x.font='26px system-ui';x.fillStyle='#9fb3a4';
+    x.fillText('BP/BMI/SpO2 not measured — never invented. Not a medical device.',64,y+215);
+    c.toBlob(b=>download('pulsescan-card.png',b),'image/png');
+  };
+  const photo=$('photo');
+  if($('sharePhoto').checked&&photo.src&&photo.style.display!=='none'){
+    const img=new Image();img.onload=()=>{x.drawImage(img,64,200,952,620);drawMetrics(1010)};
+    img.onerror=()=>drawMetrics(420);img.src=photo.src;
+  }else drawMetrics(420);
+};
+renderHistory();
+// live conditions before/during scan from latest frame metrics
+setInterval(()=>{if(running&&lastFrameMetrics){
+  showConditions(conditionsScore({...lastFrameMetrics,motion,faceLostFraction:totalFrames?1-faceFrames/totalFrames:0}));
+}},700);
+
 </script></body></html>

@@ -37,3 +37,13 @@ Typical home: ~±2-5 BPM. Motion/poor light: low-confidence ~ estimate or no rea
 See research report: ~/workspace/research_notes/rppg-webcam-bpm-accuracy-20261219-2106/report.md
 
 **Not a medical device.** General wellness only, not for diagnosis or treatment.
+
+
+## v2 (Dec 2026) — competitor-informed upgrade
+Guided 30 s scan with live measurement-conditions stars, face oval and
+countdown ring; results dashboard (heart rate, breathing estimate, HRV
+RMSSD/SDNN, waveform, confidence, conditions, experimental recovery index);
+history + trend in localStorage; JSON/CSV/print export; downloadable result
+card (photo optional, on-device only). Blood pressure, BMI and SpO2 are
+shown as **not measured** — never invented. Full analysis:
+[COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md).
