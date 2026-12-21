@@ -15,8 +15,15 @@ main{max-width:1120px;margin:0 auto;padding:20px 16px 28px;display:grid;grid-tem
 .card h3{margin:18px 0 6px;font-size:17px}
 .stage{position:relative;background:#0b0e0c;border-radius:4px;overflow:hidden;aspect-ratio:4/3;outline:1px solid var(--ink)}
 .stage:before{content:"FACE IN FRAME · STAY STILL";position:absolute;z-index:3;left:12px;bottom:10px;font-family:ui-monospace,monospace;font-size:11px;letter-spacing:1.5px;color:#fff;background:rgba(16,22,19,.72);padding:5px 8px;border-radius:3px}
-video,canvas#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+video,canvas#overlay,img#photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 video{transform:scaleX(-1)}canvas#overlay{transform:scaleX(-1);pointer-events:none}
+img#photo{z-index:2;display:none}
+.stage.done:before{content:"YOUR PHOTO · MEASUREMENT COMPLETE"}
+#resultBadge{position:absolute;z-index:4;right:12px;bottom:12px;display:none;background:rgba(16,22,19,.88);color:#f4f1ea;border:1px solid rgba(244,241,234,.35);border-left:5px solid var(--coral);border-radius:4px;padding:10px 14px;font-family:system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+#resultBadge b{font-family:ui-monospace,Menlo,monospace;font-size:34px;line-height:1}
+#resultBadge span{display:block;font-size:11px;letter-spacing:1.6px;text-transform:uppercase;opacity:.82;margin-top:3px}
+#retake{display:none}
+@media(max-width:600px){#resultBadge{top:12px;bottom:auto;padding:8px 11px}#resultBadge b{font-size:27px}.stage.done:before{font-size:10px;letter-spacing:1px}}
 button{background:var(--coral);color:#fff;border:0;border-radius:99px;padding:13px 20px;font-size:15px;font-weight:700;cursor:pointer;font-family:system-ui,sans-serif}
 button:hover{background:#c9451f}button.secondary{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
 button.secondary:hover{background:#eee8da}button:disabled{opacity:.45;cursor:default}
@@ -43,10 +50,12 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-se
 <header><div><h1>Webcam Pulse <span>·</span> rPPG BPM</h1><p>Camera colour changes → pulse signal → beats per minute. Video never leaves this device.</p></div><div class="badge">POS + CHROM · 30s · on-device</div></header>
 <main>
 <section class="card">
- <div class="stage"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+ <div class="stage" id="stage"><video id="video" playsinline muted></video><img id="photo" alt="Your captured photo at the end of the measurement"><canvas id="overlay"></canvas><div id="resultBadge"><b id="badgeBpm">--</b><span id="badgeLabel">BPM · complete</span></div></div>
  <div class="row"><button id="start">Start camera &amp; measure</button>
  <button id="stop" class="secondary" disabled>Stop</button>
+ <button id="retake">Retake / measure again</button>
  <button id="demo" class="secondary">Try demo signal (no camera)</button></div>
+ <p class="small">At completion the app clicks one photo and shows it here instead of a black screen. The photo stays on this device only — it is never uploaded.</p>
  <p id="status">Sit facing bright, even light. Keep your face in the frame and stay still for 30 seconds.</p>
  <div class="bar"><i id="progress"></i></div>
  <div class="steps"><span><b>1</b> Bright light</span><span><b>2</b> Face centred</span><span><b>3</b> Still 30s</span><span><b>~</b> Low confidence</span></div>
@@ -77,7 +86,7 @@ const $=id=>document.getElementById(id);
 const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
 const wctx=work.getContext('2d',{willReadFrequently:true});
-let stream=null, running=false, landmarker=null, samples=[], startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0;
+let stream=null, running=false, landmarker=null, samples=[], startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
 const FOREHEAD=[107,66,69,109,10,338,299,296,336,9];
 const LCHEEK=[118,119,100,126,209,49,129,203,205,50];
 const RCHEEK=[347,348,329,355,429,279,358,423,425,280];
@@ -181,10 +190,41 @@ async function loop(){
   $('vMotion').textContent=motion<0.6?'Still':motion<1.5?'Small movement':'Too much movement';
   if(samples.length>240&&Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
     show(estimate(samples.slice(-30*35)),elapsed);}
-  if(elapsed>=30){stop(true);return}
+  if(elapsed>=30){stop(true,true);return}
   raf=requestAnimationFrame(loop);
 }
+function clearPhoto(){
+  $('photo').removeAttribute('src');$('photo').style.display='none';
+  $('resultBadge').style.display='none';$('retake').style.display='none';
+  $('stage').classList.remove('done');
+}
+function capturePhoto(e){
+  const img=$('photo'),badge=$('resultBadge');
+  const c=document.createElement('canvas');
+  if(lastMode==='camera'&&video.readyState>=2&&video.videoWidth>0){
+    c.width=video.videoWidth;c.height=video.videoHeight;
+    const x=c.getContext('2d');
+    x.translate(c.width,0);x.scale(-1,1); // match mirrored preview
+    x.drawImage(video,0,0,c.width,c.height);
+  }else{
+    // Demo / no camera: a friendly completion card instead of a black stage.
+    c.width=960;c.height=720;const x=c.getContext('2d');
+    x.fillStyle='#173f33';x.fillRect(0,0,c.width,c.height);
+    x.fillStyle='#e4572e';x.fillRect(0,0,c.width,14);
+    x.fillStyle='#f4f1ea';x.font='700 54px Georgia,serif';x.textAlign='center';
+    x.fillText('Demo complete',c.width/2,320);
+    x.font='28px system-ui,sans-serif';x.globalAlpha=.85;
+    x.fillText('No camera photo in demo mode',c.width/2,378);
+  }
+  img.src=c.toDataURL('image/jpeg',0.92);img.style.display='block';
+  octx.clearRect(0,0,overlay.width,overlay.height);
+  $('badgeBpm').textContent=e&&e.bpm!=null?((e.quality==='provisional'?'~':'')+e.bpm):'--';
+  $('badgeLabel').textContent=e&&e.bpm!=null?('BPM · '+(e.quality==='provisional'?'low confidence':'complete')):'No reading · complete';
+  badge.style.display='block';$('retake').style.display='inline-block';
+  $('stage').classList.add('done');
+}
 async function start(){
+  lastMode='camera';clearPhoto();
   $('start').disabled=true;$('status').textContent='Loading face tracker…';
   await loadLandmarker();
   try{stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'},audio:false});}
@@ -194,18 +234,24 @@ async function start(){
   $('stop').disabled=false;$('status').textContent='Measuring — stay still, look at the camera…';
   loop();
 }
-function stop(done){
+function stop(done,completed=false){
   running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);
+  let e=null;
+  if(samples.length>240){e=estimate(samples);show(e,30);}
+  if(completed)capturePhoto(e); // click the photo BEFORE the camera tracks stop
   if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
   $('start').disabled=false;$('stop').disabled=true;
-  if(samples.length>240){const e=estimate(samples);show(e,30);
-    $('status').textContent=e.quality==='good'?'Done. Reading above.'
-      :e.bpm!=null?'Done — low-confidence estimate above. Brighter light + stillness for a trusted reading.'
-      :'Done — no repeatable pulse found. Improve light, face the camera, retry.';}
+  if(e){
+    $('status').textContent=e.quality==='good'?'Done. Your photo and reading are shown above.'
+      :e.bpm!=null?'Done — your photo is shown above with a low-confidence estimate. Brighter light + stillness for a trusted reading.'
+      :'Done — your photo is shown above, but no repeatable pulse was found. Improve light, face the camera, retry.';}
+  else if(completed)$('status').textContent='Done — your photo is shown above, but no repeatable pulse was found. Improve light, face the camera, retry.';
   else if(done)$('status').textContent='Stopped.';
 }
 $('start').onclick=start;$('stop').onclick=()=>stop(true);
+$('retake').onclick=()=>{clearPhoto();if(lastMode==='demo')$('demo').click();else start();};
 $('demo').onclick=()=>{ // synthetic 72 BPM through the same pipeline, for testing without a camera
+  lastMode='demo';clearPhoto();
   stop(false);samples=[];bpmHist=[];bestSoFar=null;let i=0;const bpm=72;let ds=42;
   const drnd=()=>{ds=(ds*1103515245+12345)%2147483648;return ds/2147483648-0.5};
   $('status').textContent='Demo: synthetic 72 BPM signal…';$('stop').disabled=false;
@@ -213,7 +259,7 @@ $('demo').onclick=()=>{ // synthetic 72 BPM through the same pipeline, for testi
     const burst=(t>12&&t<18)?5*Math.sin(2*Math.PI*2.1*t):0; // motion burst, like real use
     samples.push({t,r:180-1.2*p+burst+1.5*drnd(),g:130-2.2*p+1.4*burst+1.5*drnd(),b:105-0.7*p+1.1*burst+1.5*drnd()});i++}
     const el=i/30;if(samples.length>240)show(estimate(samples),el);
-    if(el>=30){clearInterval(demoTimer);$('status').textContent='Demo done — pipeline recovered the synthetic rate.';$('stop').disabled=true}
+    if(el>=30){const e=estimate(samples);show(e,30);capturePhoto(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
   },100);
 };
 </script></body></html>

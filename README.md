@@ -5,7 +5,10 @@ Browser app: webcam -> face landmarks (MediaPipe, CDN) -> forehead+cheeks skin p
 -> multi-window consensus: cleanest sub-window wins, so one motion burst no longer
 blanks the reading. Good = trusted; ~ = low-confidence estimate; only pure
 noise / no face shows no number.
-Video never leaves the device.
+Video never leaves the device. When the 30 s measurement completes, the app
+clicks one photo and shows it in the camera area with the BPM result instead of
+a black screen; "Retake / measure again" clears it. The photo is kept in page
+memory only and is never uploaded. Demo mode shows a completion card instead.
 
 ## Live
 https://muhammad-araf.github.io/rppg-bpm-checker/  (HTTPS, camera works)
