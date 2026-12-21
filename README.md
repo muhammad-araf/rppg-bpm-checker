@@ -1,0 +1,25 @@
+# Webcam Pulse (rPPG) — BPM
+
+Browser app: webcam -> face landmarks (MediaPipe, CDN) -> forehead+cheeks skin pixels
+-> POS (primary) + CHROM (cross-check) -> detrend + 0.7-3 Hz bandpass -> FFT peak
+-> multi-window consensus: cleanest sub-window wins, so one motion burst no longer
+blanks the reading. Good = trusted; ~ = low-confidence estimate; only pure
+noise / no face shows no number.
+Video never leaves the device.
+
+## Run
+    npm start            # or: python3 -m http.server 8765
+Open http://localhost:8765  (camera needs localhost or HTTPS)
+No camera? Click "Try demo signal" (synthetic 72 BPM through the same pipeline).
+
+## Test
+    npm run build && npm test     # synthetic 48-150 exact + motion-burst/weak regression + noise rejection
+    python3 python/rppg_prototype.py --synthetic 72
+    python3 python/rppg_prototype.py --video face.mp4   # pip install opencv-python
+
+## Honest accuracy
+100% accuracy is impossible for webcam rPPG. Controlled still/bright 30 s: ~±1-3 BPM MAE.
+Typical home: ~±2-5 BPM. Motion/poor light: low-confidence ~ estimate or no reading.
+See research report: ~/workspace/research_notes/rppg-webcam-bpm-accuracy-20261219-2106/report.md
+
+**Not a medical device.** General wellness only, not for diagnosis or treatment.
