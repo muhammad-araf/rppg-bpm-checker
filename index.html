@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PulseScan — Honest Webcam Vitals (rPPG) v2.3</title>
+<title>PulseScan — Honest Webcam Vitals (rPPG) v2.4</title>
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0a1512"><link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="description" content="30-second on-device face scan: heart rate, breathing, HRV and signal quality with honest confidence. No fake BP/BMI.">
 <style>
@@ -97,7 +97,7 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 </style></head><body><a class="skip" href="#scan">Skip to scan</a><div id="appError" role="alert" aria-live="assertive" style="display:none;background:#fff1e8;border-bottom:2px solid #e4572e;padding:10px 16px;font-weight:700"></div>
 <header><div><h1>Pulse<span>Scan</span> · rPPG</h1><p>30-second face scan. Video never leaves this device.</p></div>
-<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.3</span></span></nav></header>
+<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.4</span></span></nav></header>
 <div class="hero"><div><h2>Real vitals from a face scan — <em>only what the camera can honestly measure.</em></h2>
 <p>Heart rate, breathing rate, HRV and signal quality in 30 seconds, with live measurement-condition stars so you fix light and position <b>before</b> the scan, not after a bad result.</p></div>
 <div class="honest"><b>Our honesty advantage:</b> big platforms advertise 30–100+ markers including blood pressure and BMI. FDA clearances in this field cover pulse + breathing. We show measured metrics with confidence — and label BP / BMI / SpO<sub>2</sub> as <b>not measured</b>, never invented.</div></div>
@@ -192,21 +192,23 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 <tr><td><b>FaceHeart</b></td><td>~50 s</td><td>HR, RR, BP, SpO<sub>2</sub>, AFib…</td><td>FDA: HR + breathing</td><td>30 s, provisional reading instead of blank</td></tr>
 <tr><td><b>NuraLogix Anura</b></td><td>30 s, cloud</td><td>100+ parameters / risk scores</td><td>FDA: pulse + breathing</td><td>100% on-device, no cloud video, no account</td></tr>
 <tr><td><b>Philips rPPG</b></td><td>Continuous, 1–5 m</td><td>HR + breathing</td><td>IP licensing, no public clearance found</td><td>Anyone can use it now, free, with export + history</td></tr>
-<tr><td><b>PulseScan v2.3</b></td><td><b>30 s quick / 60 s accuracy guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
+<tr><td><b>PulseScan v2.4</b></td><td><b>30 s quick / 60 s accuracy guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
 </tbody></table>
 <p class="small">Full competitor report with sources and roadmap is in the project repo (COMPETITOR_ANALYSIS.md).</p>
 </div></section>
 <footer><b>Not a medical device.</b> General wellness only. Camera heart-rate accuracy: still/bright ±1–3 BPM, normal home ±2–5 BPM, poor conditions low-confidence or no reading. Blood pressure, BMI and SpO<sub>2</sub> are not measured by this app. Consult a healthcare professional for health concerns.</footer>
 
 <script type="module">
-import { estimate, estimateMultiRoi, compareManual, guidanceFor, conditionsScore, BpmKalman, interpretResult, historyInsights, exposureAdvice } from './dist/rppg.js?v=20261221f';
+import { estimate, estimateMultiRoi, compareManual, guidanceFor, conditionsScore, BpmKalman, interpretResult, historyInsights, exposureAdvice, detectSkinFace } from './dist/rppg.js?v=20261221g';
 const $=id=>document.getElementById(id);
 const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
 const wctx=work.getContext('2d',{willReadFrequently:true});
 let stream=null, running=false, landmarker=null, samples=[], roiSamples=[[],[],[]], roiSkin=[0,0,0], smoothLm=null, targetDur=30, baseDur=30, extended=false, lastGuidance='', startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
 let watchdog=0, lastSampleAt=0, loopErrors=0, fallbackWarned=false;
-let session=0, starting=false, checking=false, estimateCache=null, estimateAt=0, kalman=new BpmKalman();
+let trackerDiag='tracker not loaded yet', trackerRetryAt=0, trackerRetryIdx=0, lastTiltDeg=0, skinFaceCache=null, skinFaceAt=0;
+const retryCanvas=document.createElement('canvas');
+let session=0, starting=false, checking=false, extendCount=0, estimateCache=null, estimateAt=0, kalman=new BpmKalman();
 const capArr=(a,max)=>{if(a.length>max)a.splice(0,a.length-max)};
 function appError(msg){const b=$('appError');b.textContent=msg+' You can press Start/Restart — the app has not crashed.';b.style.display='block';setTimeout(()=>b.style.display='none',9000)}
 window.addEventListener('error',e=>appError('Recovered from an unexpected error: '+(e.message||'unknown')));
@@ -238,6 +240,10 @@ function captureMetrics(){
     cheekBrightnessDiff:medianOf(pick('cheekBrightnessDiff')),
     fps:elapsed>1?frameTimes.length/elapsed:undefined,
     droppedFrameFraction:intervals.length?intervals.filter(v=>v>0.05).length/intervals.length:undefined,
+    headTiltDeg:medianOf(pick('headTiltDeg')),
+    foreheadBrightness:medianOf(pick('foreheadBrightness')),
+    cheekBrightness:medianOf(pick('cheekBrightness')),
+    trackerFailed:!landmarker&&lastMode==='camera',
   };
 }
 const FOREHEAD=[107,66,69,109,10,338,299,296,336,9];
@@ -247,18 +253,25 @@ let landmarkerPromise=null;
 async function loadLandmarker(){
   if(landmarker)return; if(landmarkerPromise)return landmarkerPromise;
   landmarkerPromise=(async()=>{
-  // Never let a slow CDN stall measuring: 8s cap, then fallback face box. Camera opens FIRST, tracker loads in background.
-  const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('face tracker load timeout')),8000));
+  // Never let a slow CDN stall measuring: 8s cap, then skin-blob fallback.
+  // Camera opens FIRST, tracker loads in background. GPU delegate failure
+  // (common on some laptops) retries on CPU before giving up, and the exact
+  // failure reason is kept for diagnosis instead of a silent fallback.
+  const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('face tracker load timeout (CDN slow/blocked)')),8000));
   try{
     landmarker=await Promise.race([timeout,(async()=>{
       const vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
       const files=await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-      return vision.FaceLandmarker.createFromOptions(files,{
-        baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:'GPU'},
+      const mk=delegate=>vision.FaceLandmarker.createFromOptions(files,{
+        baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate},
         runningMode:'VIDEO',numFaces:1});
+      try{ const lm=await mk('GPU'); trackerDiag='MediaPipe GPU tracker'; return lm; }
+      catch(gpuErr){ const lm=await mk('CPU');
+        trackerDiag='GPU tracker failed ('+(gpuErr&&gpuErr.message||gpuErr)+') — CPU tracker in use'; return lm; }
     })()]);
     $('vFace').textContent='MediaPipe landmarks';
-  }catch(e){ landmarker=null; $('vFace').textContent='Fallback face box (tracker unavailable)'; }})();
+  }catch(e){ landmarker=null; trackerDiag='tracker unavailable: '+(e&&e.message?e.message:e);
+    $('vFace').textContent='Skin-face fallback ('+trackerDiag+')'; }})();
   try{await landmarkerPromise}finally{landmarkerPromise=null}
 }
 function polyPts(lm,idx,W,H){return idx.map(i=>({x:lm[i].x*W,y:lm[i].y*H}))}
@@ -287,8 +300,8 @@ function sampleROI(polys){
       if(r>=252||g>=252||b>=252||r<=8||g<=8)continue;                 // saturated / too dark
       FR+=r;FG+=g;FB+=b;fn++;rfn++;                                    // fallback pool
       const cb=128-0.168*r-0.331*g+0.5*b, cr=128+0.5*r-0.419*g-0.081*b;
-      const sum=r+g+b||1, rn=r/sum, gn=g/sum;                            // illumination-normalised chromaticity
-      if(cb<55||cb>155||cr<110||cr>200||rn<0.30||rn>0.55||gn<0.22||gn>0.42)continue; // skin locus, all tones
+      const sum=r+g+b||1, rNorm=r/sum, gNorm=g/sum;                      // illumination-normalised chromaticity
+      if(cb<55||cb>155||cr<110||cr>200||rNorm<0.30||rNorm>0.55||gNorm<0.22||gNorm>0.42||r-b<12||r-g<4)continue; // skin locus, all tones; chroma guard rejects warm sun/sky
       R+=r;G+=g;B+=b;n++;rn++;rR+=r;rG+=g;rB+=b;
     }
     roiSkin[pi]=rt?rn/rt:0;roiBright[pi]=rt?rb/rt:0;roiRgb[pi]=rn>15?{r:rR/rn,g:rG/rn,b:rB/rn}:null;
@@ -386,43 +399,99 @@ async function loop(){
     // Never stall silently: name the exact error, drop to fallback face box
     // and keep measuring. Only give up if even the fallback keeps failing.
     loopErrors++;console.error('rPPG loop error',err);
-    if(landmarker){landmarker=null;$('vFace').textContent='Fallback face box (tracker error)';}
+    if(landmarker){landmarker=null;trackerDiag='tracker error: '+(err&&err.message?err.message:err);$('vFace').textContent='Skin-face fallback ('+trackerDiag+')';}
     if(!fallbackWarned){fallbackWarned=true;
-      $('status').textContent='Face tracker hit an error ('+(err&&err.message?err.message:err)+') — switched to fallback face box, measuring continues. Keep your face centred.';}
+      $('status').textContent='Face tracker hit an error ('+(err&&err.message?err.message:err)+') — skin-face fallback detection is locating your face, measuring continues. Face the light, head straight.';}
     if(loopErrors>90){$('status').textContent='Measuring stopped: repeated error — '+(err&&err.message?err.message:err)+'. Reload the page and try again.';stop(true);return}
   }
   if(running)raf=requestAnimationFrame(loop);
+}
+// v2.4: skin-blob fallback detection (not a fixed box). Throttled; finds the
+// largest skin component, head tilt, backlight and rotated forehead/cheek
+// ROIs even when MediaPipe fails on a tilted/backlit/hair-covered face.
+function skinFallback(){
+  const now=performance.now();
+  if(skinFaceCache&&now-skinFaceAt<180)return skinFaceCache;
+  skinFaceAt=now;
+  try{
+    wctx.drawImage(video,0,0,320,240);
+    skinFaceCache=detectSkinFace(wctx.getImageData(0,0,320,240).data,320,240);
+  }catch(e){skinFaceCache=null}
+  return skinFaceCache;
+}
+function skinPolys(sf){return sf.rois.map(roi=>roi.map(p=>({x:p.x*320,y:p.y*240})))}
+// MediaPipe retry on transformed frames when straight-on detection fails:
+// downscaled frame, then rotated ±30°/±45° (tilted head). Landmarks are
+// mapped back to original frame coordinates.
+let retryTs=0;
+function trackerRetry(){
+  const transforms=[0,-30,30,-45,45];
+  const ang=transforms[trackerRetryIdx%transforms.length];trackerRetryIdx++;
+  const S=480;retryCanvas.width=S;retryCanvas.height=S;
+  const x=retryCanvas.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,S,S);
+  const vw=video.videoWidth||640,vh=video.videoHeight||480;
+  const dw=S,dh=S*vh/vw;
+  x.save();x.translate(S/2,S/2);x.rotate(ang*Math.PI/180);
+  x.drawImage(video,-dw/2,-dh/2,dw,dh);x.restore();
+  retryTs=Math.max(performance.now(),retryTs+1);
+  const res=landmarker.detectForVideo(retryCanvas,retryTs);
+  if(!res.faceLandmarks||!res.faceLandmarks[0])return null;
+  const cos=Math.cos(-ang*Math.PI/180),sin=Math.sin(-ang*Math.PI/180);
+  return res.faceLandmarks[0].map(p=>{
+    const px=(p.x-.5)*S,py=(p.y-.5)*S;
+    const ux=px*cos-py*sin,uy=px*sin+py*cos;
+    return{x:ux/dw+.5,y:uy/dh+.5};
+  });
 }
 function loopFrame(){
   const now=performance.now()/1000;
   const elapsed=now-startT;
   $('progress').style.width=Math.min(100,elapsed/targetDur*100)+'%';
   frameTimes.push(elapsed);capArr(frameTimes,2400);totalFrames++;
-  let polys=fallbackPolys(320,240),faceGeom={};faceOk=false;
+  let polys=null,faceGeom={},trackerFace=false;faceOk=false;
   if(landmarker&&video.readyState>=2){
-    try{const res=landmarker.detectForVideo(video,performance.now());
-      if(res.faceLandmarks&&res.faceLandmarks[0]){let lm=res.faceLandmarks[0];
-        // v2.1 ROI tracking stability: EMA-smooth landmarks, reject jumps
+    try{let res=landmarker.detectForVideo(video,performance.now());
+      let lm=res.faceLandmarks&&res.faceLandmarks[0];
+      if(!lm&&now>trackerRetryAt){trackerRetryAt=now+0.9;
+        try{lm=trackerRetry();if(lm)trackerDiag='tracker recovered via rotated/downscaled retry';}catch(e){}}
+      if(lm){
         if(smoothLm){const jump=Math.hypot(lm[1].x-smoothLm[1].x,lm[1].y-smoothLm[1].y);
-          if(jump<0.08)lm=lm.map((q,i)=>({x:smoothLm[i].x*0.55+q.x*0.45,y:smoothLm[i].y*0.55+q.y*0.45}));}
-        smoothLm=lm;
+          if(jump<0.08)lm=lm.map((q,k)=>({x:smoothLm[k].x*0.55+q.x*0.45,y:smoothLm[k].y*0.55+q.y*0.45}));}
+        smoothLm=lm;trackerFace=true;
         polys=[polyPts(lm,FOREHEAD,320,240),polyPts(lm,LCHEEK,320,240),polyPts(lm,RCHEEK,320,240)];faceOk=true;
         const xs=lm.map(p=>p.x),ys=lm.map(p=>p.y);
         const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
+        // Head tilt from the eye line (landmarks 33/263).
+        const tiltDeg=Math.abs(Math.atan2(lm[263].y-lm[33].y,lm[263].x-lm[33].x)*180/Math.PI);
+        lastTiltDeg=tiltDeg>90?180-tiltDeg:tiltDeg;
         faceGeom={faceWidthFraction:Math.max(...xs)-Math.min(...xs),
-          faceCenterOffset:Math.max(Math.abs(cx-.5),Math.abs(cy-.5))};
+          faceCenterOffset:Math.max(Math.abs(cx-.5),Math.abs(cy-.5)),headTiltDeg:lastTiltDeg};
         const c={x:lm[1].x,y:lm[1].y};
         if(lastCenter)motion=motion*0.9+Math.hypot(c.x-lastCenter.x,c.y-lastCenter.y)*10;
         lastCenter=c;}
     }catch(e){trackerErrors++;
       if(trackerErrors>=3&&landmarker){landmarker=null;
-        $('vFace').textContent='Fallback face box (tracker error)';
-        $('status').textContent='Face tracker error ('+(e&&e.message?e.message:e)+') — camera stays ON, measuring continues with fallback face box. Keep your face centred in the oval.';}}
-  } else faceOk=video.readyState>=2;
+        trackerDiag='tracker error: '+(e&&e.message?e.message:e);
+        $('status').textContent='Face tracker error ('+trackerDiag+') — camera stays ON, skin-face fallback detection is locating your face. Face the light, head straight.';}}
+  }
+  if(!trackerFace&&video.readyState>=2){
+    // Skin-blob fallback: real detected face + tilt/backlight, not fixed box.
+    const sf=skinFallback();
+    if(sf&&sf.found){
+      polys=skinPolys(sf);faceOk=true;lastTiltDeg=sf.tiltDeg;
+      faceGeom={faceWidthFraction:sf.widthFrac,
+        faceCenterOffset:Math.max(Math.abs(sf.cx-.5),Math.abs(sf.cy-.5)),
+        headTiltDeg:sf.tiltDeg,foreheadSkinFraction:sf.foreheadSkinFraction,
+        cheekSkinFraction:sf.cheekSkinFraction,foreheadBrightness:sf.foreheadBrightness,
+        cheekBrightness:sf.cheekBrightness,
+        faceBrightness:sf.faceBrightness,backgroundBrightness:sf.backgroundBrightness};
+    }
+  }
+  if(!polys)polys=fallbackPolys(320,240);
   if(faceOk)faceFrames++;
   motionPeak=Math.max(motionPeak,motion);
   drawOverlay(polys);
-  const rgb=(video.readyState>=2&&(!landmarker||faceOk))?sampleROI(polys):null;
+  const rgb=(video.readyState>=2&&faceOk)?sampleROI(polys):null;
   if(rgb&&!(lastLuminance!=null&&lastLuminance<8)){samples.push({t:elapsed,r:rgb.r,g:rgb.g,b:rgb.b,motion});capArr(samples,2400);lastSampleAt=now;
     (rgb.rois||[]).forEach((rr,i)=>{if(rr){roiSamples[i].push({t:elapsed,...rr,motion});capArr(roiSamples[i],2400)}});
     if(rgb.roiSkin)roiSkin=rgb.roiSkin;
@@ -430,8 +499,10 @@ function loopFrame(){
   if(lastLuminance!=null&&lastLuminance<8){ if(!blackSince)blackSince=now;
     if(now-blackSince>2&&!restarting)recoverBlackFrames();
   } else blackSince=0;
-  setQ('qFace',faceOk?'good':'bad');
-  $('vFace').textContent=landmarker?(faceOk?'Forehead + cheeks tracked':'No face found — centre your face'):'Fallback face box';
+  setQ('qFace',faceOk?(lastTiltDeg>20?'warn':'good'):'bad');
+  $('vFace').textContent=trackerFace?('Forehead + cheeks tracked'+(lastTiltDeg>12?' · head tilt '+Math.round(lastTiltDeg)+'° — straighten head':''))
+    :faceOk?('Skin-face fallback · tilt '+Math.round(lastTiltDeg)+'°'+(landmarker?' (tracker retrying rotated frames)':' ('+trackerDiag+')'))
+    :'No face found — face the light, head straight, centre your face';
   setQ('qLight',skinFrac>0.45?'good':skinFrac>0.25?'warn':'bad');
   $('vLight').textContent=Math.round(skinFrac*100)+'% skin pixels';
   setQ('qMotion',motion<0.6?'good':motion<1.5?'warn':'bad');
@@ -441,14 +512,16 @@ function loopFrame(){
   else if(Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
     if(samples.length>30){const gs=samples.slice(-300).map(s=>s.g),m=gs.reduce((a,b)=>a+b,0)/gs.length;
       drawGraph(gs.map(v=>v-m));}
-    $('verdict').textContent=faceOk||!landmarker
+    $('verdict').textContent=faceOk
       ?'Collecting pulse signal… '+Math.floor(elapsed)+'s ('+samples.length+' samples). First estimate at ~8s.'
-      :'No face found yet — centre your face in the frame, face the light.';}
+      :'No face found yet — turn to face the light, head straight, centre your face.';
+    showConditions(conditionsScore(captureMetrics()));guidanceTick();}
   if(elapsed>=targetDur){
     const e=currentEstimate(true);
-    if(e.quality==='none'&&!extended){extended=true;targetDur+=15;
-      $('status').textContent='No repeatable pulse yet — auto-extending 15s. Fix the guidance point and stay still.';
-      speak('Extending fifteen seconds. Stay still and face the light.');return}
+    if(e.quality==='none'&&extendCount<2){extended=true;extendCount++;targetDur+=15;
+      const top=e.diagnostics&&e.diagnostics[0];
+      $('status').textContent='No repeatable pulse yet — auto-extending 15s ('+extendCount+'/2). '+(top?top.fix.replace(/^Next time: /,'Fix now: '):'Stay still and face the light.');
+      speak('Extending fifteen seconds. '+(top?top.title:'Stay still and face the light.'));return}
     stop(true,true);return}
 }
 function clearPhoto(){
@@ -543,10 +616,8 @@ function startWatchdog(){
     if(video.readyState<2){
       $('status').textContent='Camera frames not arriving yet (video readyState '+video.readyState+') — restarting playback…';
       video.play().catch(e=>{$('status').textContent='Camera playback failed: '+e.message+'. Check camera permission, then press Start again.';});
-    }else if(landmarker&&!faceOk){
-      landmarker=null;
-      $('status').textContent='Face tracker found no face for 3s — switched to fallback face box. Keep your face centred, filling about half the frame.';
-      $('vFace').textContent='Fallback face box';
+    }else if(!faceOk){
+      $('status').textContent='No face located for 3s — tracker is retrying rotated/downscaled frames and skin-face fallback is searching. Exact fix: turn to face the light (not sun behind you), straighten your head, push hair off forehead, centre your face.';
     }else{
       $('status').textContent='No usable skin pixels for 3s — brighter light on your face (not behind you), move closer, stay still.';
     }
@@ -562,14 +633,14 @@ async function start(){
   // background and measuring starts on fallback box until it is ready.
   blackRecoveries=0;blackSince=0;lastLuminance=null;trackerErrors=0;
   if(!await acquireCamera(0)||mySession!==session){if(mySession!==session&&stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null}$('start').disabled=false;$('stage').classList.add('off');return}
-  samples=[];roiSamples=[[],[],[]];smoothLm=null;extended=false;targetDur=baseDur;motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();loopErrors=0;fallbackWarned=false;loop._last=-1;
+  samples=[];roiSamples=[[],[],[]];smoothLm=null;extended=false;extendCount=0;targetDur=baseDur;motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();loopErrors=0;fallbackWarned=false;loop._last=-1;
   running=true;startT=performance.now()/1000;lastSampleAt=startT;
   $('stop').disabled=false;$('status').textContent='Camera on — measuring '+targetDur+'s, stay still, look at the camera…';speak('Measuring. Stay still and look at the camera.');
   $('verdict').textContent='Collecting pulse signal…';
   startWatchdog();loop();
   loadLandmarker().then(()=>{if(running&&mySession===session)$('status').textContent=landmarker
-    ?'Face tracker ready — measuring continues. Stay still.'
-    :'Face tracker unavailable — camera stays ON, measuring with fallback face box. Keep your face centred.';});
+    ?'Face tracker ready ('+trackerDiag+') — measuring continues. Stay still, head straight.'
+    :'Face tracker unavailable ('+trackerDiag+') — camera stays ON, skin-face fallback detection is locating your face. Face the light, head straight.';});
   }catch(e){appError('Camera start recovered: '+e.message);$('status').textContent='Camera start failed safely. Press Restart camera or try demo.'}
   finally{starting=false}
 }
@@ -763,8 +834,10 @@ $('calBtn').onclick=()=>{
 };
 renderHistory();
 // live conditions before/during scan from latest frame metrics
-setInterval(()=>{if(running&&lastFrameMetrics){
-  showConditions(conditionsScore({...lastFrameMetrics,motion,faceLostFraction:totalFrames?1-faceFrames/totalFrames:0}));
+setInterval(()=>{if(running&&capFrames.length){
+  // Full capture metrics incl. tilt/backlight/tracker state — raw frame
+  // metrics alone rated a tilted backlit face "good conditions".
+  showConditions(conditionsScore(captureMetrics()));
 }},700);
 
 // ---- v2.3 stability: pre-scan, share, PWA, cleanup -----------------------
@@ -774,14 +847,41 @@ $('checkSetup').onclick=async()=>{
   try{
     if(!await acquireCamera(0)||my!==session){$('preScanText').textContent='Camera could not open. Follow the status message, then retry.';return}
     lastMode='camera';clearPhoto();resetCapture();samples=[];roiSamples=[[],[],[]];
-    const t0=performance.now(); let frames=0;
+    loadLandmarker(); // tracker diagnosis in parallel; skin fallback works regardless
+    const t0=performance.now(); let frames=0,tilts=[],faceCount=0;
     await new Promise(resolve=>{const tick=()=>{if(my!==session||performance.now()-t0>5000)return resolve();
-      try{const polys=fallbackPolys(320,240);drawOverlay(polys);sampleROI(polys);
-        if(lastFrameMetrics){capFrames.push(lastFrameMetrics);frames++}}catch(e){}
+      try{
+        const sf=skinFallback();
+        if(sf&&sf.found){faceCount++;drawOverlay(skinPolys(sf));sampleROI(skinPolys(sf));
+          tilts.push(sf.tiltDeg);
+          if(lastFrameMetrics){capFrames.push({...lastFrameMetrics,
+            faceWidthFraction:sf.widthFrac,headTiltDeg:sf.tiltDeg,
+            faceCenterOffset:Math.max(Math.abs(sf.cx-.5),Math.abs(sf.cy-.5)),
+            foreheadSkinFraction:sf.foreheadSkinFraction,cheekSkinFraction:sf.cheekSkinFraction,
+            foreheadBrightness:sf.foreheadBrightness,cheekBrightness:sf.cheekBrightness,
+            faceBrightness:sf.faceBrightness,backgroundBrightness:sf.backgroundBrightness});frames++;
+            showConditions(conditionsScore(captureMetrics()));}
+        }else{const polys=fallbackPolys(320,240);drawOverlay(polys);sampleROI(polys);
+          if(lastFrameMetrics){capFrames.push(lastFrameMetrics);frames++}}
+      }catch(e){}
       requestAnimationFrame(tick)};tick()});
-    const cap=captureMetrics(),cond=conditionsScore(cap);
+    let cap=captureMetrics(); if(!faceCount)cap={...cap,faceLostFraction:1,skinFraction:0}; const cond=conditionsScore(cap);
     showConditions(cond);
-    $('preScanText').textContent=`Setup ${cond.stars}★ (${cond.score}/100) from ${frames} frames. ${guidanceFor(cap)} ${exposureAdvice(cap)} Press Start when ready.`;
+    // Exact blockers first: this check must catch backlight/tilt/hair BEFORE
+    // the scan, with the precise change to make (screenshot-class failure).
+    const blockers=[];
+    if(cap.backgroundBrightness!=null&&cap.faceBrightness!=null
+       &&cap.backgroundBrightness>cap.faceBrightness*1.22&&cap.backgroundBrightness-cap.faceBrightness>18)
+      blockers.push('BACKLIGHT: sun/light is behind you (background '+Math.round(cap.backgroundBrightness)+' vs face '+Math.round(cap.faceBrightness)+') — turn around and face the light');
+    if((cap.headTiltDeg??0)>12)
+      blockers.push('HEAD TILT about '+Math.round(cap.headTiltDeg)+'° — straighten your head, eyes level, face camera straight');
+    if(cap.foreheadSkinFraction!=null&&cap.cheekSkinFraction!=null&&cap.cheekSkinFraction-cap.foreheadSkinFraction>0.25)
+      blockers.push('HAIR over forehead — push hair fully off your forehead');
+    if(!faceCount||cap.faceWidthFraction==null)
+      blockers.push('NO FACE located — centre your face, fill about half the frame, face the light');
+    $('preScanText').textContent=blockers.length
+      ?'Do not start yet — fix first: '+blockers.join(' · ')+'. Setup '+cond.stars+'★ ('+cond.score+'/100). Fix and press Check setup again.'
+      :'Setup '+cond.stars+'★ ('+cond.score+'/100) from '+frames+' frames. '+guidanceFor(cap)+' '+exposureAdvice(cap)+' Press Start when ready.';
     if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
     octx.clearRect(0,0,overlay.width,overlay.height);
   }catch(e){appError('Setup check recovered: '+e.message);$('preScanText').textContent='Setup check failed safely. Press Restart camera or try demo.'}

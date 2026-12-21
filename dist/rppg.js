@@ -187,9 +187,13 @@ export function diagnose(f, cap = {}) {
     const out = [];
     const add = (code, severity, title, evidence, fix) => out.push({ code, severity, title, evidence, fix });
     if (cap.backgroundBrightness != null && cap.faceBrightness != null
-        && cap.backgroundBrightness > cap.faceBrightness * 1.35
-        && cap.backgroundBrightness - cap.faceBrightness > 25)
-        add('backlight', 95, 'Light is behind you (backlight)', `Background brightness ${Math.round(cap.backgroundBrightness)} vs face ${Math.round(cap.faceBrightness)} — the camera exposes for the bright background and your face goes dark.`, 'Next time: face the window/light, never sit with it behind you. Put a lamp in front of your face.');
+        && cap.backgroundBrightness > cap.faceBrightness * 1.22
+        && cap.backgroundBrightness - cap.faceBrightness > 18)
+        add('backlight', 96, 'Light is behind you (backlight)', `Background brightness ${Math.round(cap.backgroundBrightness)} vs face ${Math.round(cap.faceBrightness)} — the camera exposes for the bright background/sun and your face goes dark, so the tracker and pulse signal both fail.`, 'Next time: turn around and face the window/light, never sit with sun behind you. Put a lamp in front of your face.');
+    if ((cap.headTiltDeg ?? 0) > 12)
+        add('head-tilt', cap.headTiltDeg > 25 ? 94 : 76, 'Head is tilted sideways', `Head tilt measured about ${Math.round(cap.headTiltDeg)}° from straight. A tilted face breaks face tracking and mixes hair/background into the cheek areas.`, 'Next time: hold your head straight and level, eyes horizontal, facing the camera — do not lean your head to one side.');
+    if (cap.trackerFailed)
+        add('tracker-failed', 60, 'Face tracker failed — fallback detection used', 'MediaPipe face tracking was unavailable or errored, so skin-blob fallback detection located the face instead. It works, but landmark tracking is more accurate.', 'Next time: allow the tracker to load (internet on first load), face the light straight-on, and keep hair off your forehead so tracking can lock.');
     if (cap.faceBrightness != null && cap.faceBrightness < 70)
         add('underexposed', 90, 'Face is too dark', `Face brightness averaged ${Math.round(cap.faceBrightness)}/255; the pulse colour change is smaller than camera noise at this level.`, 'Next time: brighter room or a lamp facing you, about an arm\'s length away. Avoid dim/yellow-only light.');
     if ((cap.faceBrightness != null && cap.faceBrightness > 215) || (cap.clippedFraction ?? 0) > 0.08)
@@ -208,9 +212,12 @@ export function diagnose(f, cap = {}) {
         add('uneven-light', 72, 'Light is uneven across your face', `Left/right cheek brightness differed by ${Math.round(cap.cheekBrightnessDiff)} levels — one side is lit much more than the other.`, 'Next time: put the light in front of you, not to one side, so both cheeks are lit evenly.');
     if (cap.skinFraction != null && cap.skinFraction < 0.45)
         add('skin-pixels', cap.skinFraction < 0.25 ? 82 : 62, 'Few usable skin pixels', `Only ${Math.round(cap.skinFraction * 100)}% of the forehead/cheek area passed the skin filter.`, 'Next time: brighter even light, face closer and centred, and clear hair/makeup glare from forehead and cheeks.');
-    if (cap.foreheadSkinFraction != null && cap.cheekSkinFraction != null
+    if ((cap.foreheadSkinFraction != null && cap.cheekSkinFraction != null
         && cap.cheekSkinFraction - cap.foreheadSkinFraction > 0.25)
-        add('forehead-covered', 68, 'Forehead area looks covered or shiny', `Forehead skin pixels ${Math.round(cap.foreheadSkinFraction * 100)}% vs cheeks ${Math.round(cap.cheekSkinFraction * 100)}% — hair, glare or glasses reflection may be covering it (measured, not certain).`, 'Next time: push hair off your forehead and tilt glasses/screen to remove glare.');
+        || (cap.foreheadBrightness != null && cap.cheekBrightness != null
+            && cap.cheekBrightness - cap.foreheadBrightness > 45
+            && (cap.foreheadSkinFraction ?? 1) < 0.5))
+        add('forehead-covered', 74, 'Hair is covering your forehead', `Forehead skin pixels ${Math.round((cap.foreheadSkinFraction ?? 0) * 100)}% vs cheeks ${Math.round((cap.cheekSkinFraction ?? 0) * 100)}%${cap.foreheadBrightness != null && cap.cheekBrightness != null ? `, forehead brightness ${Math.round(cap.foreheadBrightness)} vs cheeks ${Math.round(cap.cheekBrightness)}` : ''} — hair/glare is covering the forehead area (measured, not certain). Cheek areas are used instead when this happens.`, 'Next time: push hair fully off your forehead and tilt glasses/screen to remove glare.');
     if ((cap.fps != null && cap.fps < 20) || (cap.droppedFrameFraction ?? 0) > 0.15)
         add('fps', 66, 'Camera frame rate dropped', `Effective frame rate ${cap.fps != null ? cap.fps.toFixed(0) : '?'} fps${cap.droppedFrameFraction != null ? `, ${Math.round(cap.droppedFrameFraction * 100)}% frames dropped/irregular` : ''}.`, 'Next time: close heavy apps/tabs, plug in power, and use the front camera at 720p/30 if the device struggles.');
     if (f.agreement > 6)
@@ -348,8 +355,9 @@ export function conditionsScore(cap = {}) {
             light -= 40;
     }
     if (cap.backgroundBrightness != null && cap.faceBrightness != null
-        && cap.backgroundBrightness > cap.faceBrightness * 1.35)
-        light -= 35;
+        && cap.backgroundBrightness > cap.faceBrightness * 1.22
+        && cap.backgroundBrightness - cap.faceBrightness > 18)
+        light -= 45;
     if ((cap.cheekBrightnessDiff ?? 0) > 25)
         light -= 20;
     if ((cap.clippedFraction ?? 0) > 0.08)
@@ -365,15 +373,30 @@ export function conditionsScore(cap = {}) {
     }
     if ((cap.faceCenterOffset ?? 0) > 0.18)
         position -= 30;
+    if ((cap.headTiltDeg ?? 0) > 12)
+        position -= Math.min(60, (cap.headTiltDeg - 8) * 2);
     let stillness = 100 - Math.min(80, (cap.motion ?? 0) * 45);
     let face = 100 - Math.min(70, (cap.faceLostFraction ?? 0) * 220);
     if (cap.skinFraction != null && cap.skinFraction < 0.45)
         face -= 30;
+    if (cap.trackerFailed)
+        face -= 15;
+    if (cap.foreheadSkinFraction != null && cap.cheekSkinFraction != null
+        && cap.cheekSkinFraction - cap.foreheadSkinFraction > 0.25)
+        face -= 15;
     light = clamp(light);
     position = clamp(position);
     stillness = clamp(stillness);
     face = clamp(face);
-    const score = clamp(light * 0.35 + position * 0.2 + stillness * 0.25 + face * 0.2);
+    let score = clamp(light * 0.35 + position * 0.2 + stillness * 0.25 + face * 0.2);
+    // Severe single blockers cap the rating: stillness cannot rescue a
+    // backlit or strongly tilted face (screenshot class must read poor).
+    if (light < 40)
+        score = Math.min(score, 40);
+    if ((cap.headTiltDeg ?? 0) > 25)
+        score = Math.min(score, 40);
+    if ((cap.faceLostFraction ?? 0) > 0.4)
+        score = Math.min(score, 35);
     const stars = Math.round(score / 20 * 2) / 2;
     const label = score >= 85 ? 'Excellent conditions' : score >= 70 ? 'Good conditions'
         : score >= 50 ? 'Fair — fix the weakest item' : score >= 30 ? 'Poor conditions' : 'Very poor conditions';
@@ -488,8 +511,10 @@ export function estimateMultiRoi(traces, fs = 30, capture = {}, skinWeights = []
     const ests = traces.filter(t => t.length >= 8 * fs).map(t => estimate(t, fs, capture));
     if (!ests.length)
         throw new Error('no ROI trace long enough');
-    const weights = ests.map((e, i) => Math.max(0.05, (e.confidence / 100) ** 2
-        * (skinWeights[i] ?? 0.7) * (e.quality === 'none' ? 0.15 : 1)));
+    const weights = ests.map((e, i) => Math.max(0.01, (e.confidence / 100) ** 2
+        // Hair-covered forehead (skin fraction near 0) must not vote at all;
+        // cheek ROIs then carry a provisional reading on their own.
+        * ((skinWeights[i] ?? 0.7) < 0.12 ? 0.01 : (skinWeights[i] ?? 0.7)) * (e.quality === 'none' ? 0.15 : 1)));
     const pairs = ests.map((e, i) => ({ bpm: e.bpm, w: weights[i] })).filter(p => p.bpm != null)
         .sort((a, b) => a.bpm - b.bpm);
     let consensus = null;
@@ -504,7 +529,10 @@ export function estimateMultiRoi(traces, fs = 30, capture = {}, skinWeights = []
             }
         }
     }
-    const best = ests.reduce((a, e) => e.confidence > a.confidence ? e : a, ests[0]);
+    // A cheek ROI with a provisional pulse must beat a hair-covered forehead
+    // ROI with no reading — never let a 'none' ROI hide a cheek provisional.
+    const usable = ests.filter(e => e.quality !== 'none');
+    const best = (usable.length ? usable : ests).reduce((a, e) => e.confidence > a.confidence ? e : a, (usable.length ? usable : ests)[0]);
     const valid = ests.map(e => e.bpm).filter((v) => v != null);
     const agreement = valid.length > 1 ? Math.max(...valid) - Math.min(...valid) : 0;
     const merged = { ...best };
@@ -528,6 +556,17 @@ export function compareManual(bpm, manualBpm) {
 }
 // One live guidance line from the weakest measured condition
 export function guidanceFor(cap = {}) {
+    // Screenshot-class blockers first, with the exact fix — generic "face the
+    // light" does not tell a backlit, tilted user what to actually change.
+    if (cap.backgroundBrightness != null && cap.faceBrightness != null
+        && cap.backgroundBrightness > cap.faceBrightness * 1.22
+        && cap.backgroundBrightness - cap.faceBrightness > 18)
+        return `Turn around — sun/light is behind you (background ${Math.round(cap.backgroundBrightness)} vs face ${Math.round(cap.faceBrightness)}). Face the light instead`;
+    if ((cap.headTiltDeg ?? 0) > 12)
+        return `Straighten your head — tilt is about ${Math.round(cap.headTiltDeg)}°. Eyes level, face the camera straight`;
+    if (cap.foreheadSkinFraction != null && cap.cheekSkinFraction != null
+        && cap.cheekSkinFraction - cap.foreheadSkinFraction > 0.25)
+        return 'Push hair off your forehead — forehead skin is covered';
     const c = conditionsScore(cap);
     const items = [
         ['light', c.light, 'Face the light — bright, even, not behind you'],
@@ -609,4 +648,204 @@ export function exposureAdvice(cap = {}) {
     const d = diagnose({ snrDb: 10, fullSnrDb: 10, peakRatio: 50, agreement: 0, posBpm: 72, chromBpm: 72, support: 10, totalWindows: 10, supportRatio: 1, chromSupport: 10, dur: 30 }, cap);
     const light = d.find(x => ['backlight', 'underexposed', 'overexposed', 'uneven-light'].includes(x.code));
     return light ? light.fix.replace(/^Next time: /, '') : 'Lighting looks usable. Keep the light in front of your face and avoid moving shadows.';
+}
+const isSkinPx = (r, g, b) => {
+    if (r >= 252 || g >= 252 || b >= 252 || r <= 8 || g <= 8)
+        return false;
+    // Warm near-white sun/sky background passes YCbCr alone; real skin has
+    // clear red-over-blue/green chroma even when backlit and dark.
+    if (r - b < 18 || r - g < 6)
+        return false;
+    const cb = 128 - 0.168 * r - 0.331 * g + 0.5 * b;
+    const cr = 128 + 0.5 * r - 0.419 * g - 0.081 * b;
+    const sum = r + g + b || 1, rn = r / sum, gn = g / sum;
+    return cb >= 55 && cb <= 155 && cr >= 110 && cr <= 200
+        && rn >= 0.30 && rn <= 0.55 && gn >= 0.22 && gn <= 0.42;
+};
+// pixels: RGBA array (ImageData.data or plain array), w/h of that frame.
+export function detectSkinFace(pixels, w, h) {
+    const empty = { found: false, cx: .5, cy: .5, widthFrac: 0, heightFrac: 0,
+        tiltDeg: 0, skinFraction: 0, faceBrightness: 0, backgroundBrightness: 0,
+        clippedFraction: 0, foreheadSkinFraction: 0, cheekSkinFraction: 0,
+        foreheadBrightness: 0, cheekBrightness: 0, rois: [] };
+    if (!w || !h || pixels.length < w * h * 4)
+        return empty;
+    // Downscale to a coarse grid (max ~160 wide) for speed + noise smoothing.
+    const step = Math.max(1, Math.floor(w / 160));
+    const gw = Math.floor(w / step), gh = Math.floor(h / step);
+    const skin = new Uint8Array(gw * gh), lum = new Float32Array(gw * gh);
+    let bgSum = 0, bgN = 0;
+    for (let gy = 0; gy < gh; gy++)
+        for (let gx = 0; gx < gw; gx++) {
+            const i = ((gy * step) * w + gx * step) * 4;
+            const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+            lum[gy * gw + gx] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if (isSkinPx(r, g, b))
+                skin[gy * gw + gx] = 1;
+            if (gx < 3 || gy < 3 || gx >= gw - 3 || gy >= gh - 3) {
+                bgSum += lum[gy * gw + gx];
+                bgN++;
+            }
+        }
+    // Largest connected skin component (flood fill, 4-neighbour).
+    const label = new Int32Array(gw * gh).fill(-1);
+    let bestId = -1, bestSize = 0;
+    for (let s = 0; s < gw * gh; s++) {
+        if (!skin[s] || label[s] >= 0)
+            continue;
+        const id = s, stack = [s];
+        label[s] = id;
+        let size = 0;
+        while (stack.length) {
+            const p = stack.pop();
+            size++;
+            const x = p % gw, y = (p / gw) | 0;
+            for (const q of [p - 1, p + 1, p - gw, p + gw]) {
+                if (q < 0 || q >= gw * gh || label[q] >= 0 || !skin[q])
+                    continue;
+                const qx = q % gw;
+                if (Math.abs(qx - x) > 1)
+                    continue;
+                label[q] = id;
+                stack.push(q);
+            }
+        }
+        if (size > bestSize) {
+            bestSize = size;
+            bestId = id;
+        }
+    }
+    const backgroundBrightness = bgN ? bgSum / bgN : 0;
+    if (bestId < 0 || bestSize < gw * gh * 0.015)
+        return { ...empty, backgroundBrightness };
+    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, bright = 0, clipped = 0;
+    let minX = gw, maxX = 0, minY = gh, maxY = 0;
+    for (let p = 0; p < gw * gh; p++) {
+        if (label[p] !== bestId)
+            continue;
+        const x = p % gw, y = (p / gw) | 0;
+        sx += x;
+        sy += y;
+        bright += lum[p];
+        if (lum[p] > 248)
+            clipped++;
+        if (x < minX)
+            minX = x;
+        if (x > maxX)
+            maxX = x;
+        if (y < minY)
+            minY = y;
+        if (y > maxY)
+            maxY = y;
+    }
+    const cx = sx / bestSize, cy = sy / bestSize;
+    // Head axis from skin + dark hair mass inside the expanded face bbox:
+    // hair over the forehead cuts the skin blob near-round, which would hide
+    // a 40° tilt; skin+hair together keep the head's elongated shape.
+    const ex0 = Math.max(0, minX - (maxX - minX) * 0.4), ex1 = Math.min(gw - 1, maxX + (maxX - minX) * 0.4);
+    const ey0 = Math.max(0, minY - (maxY - minY) * 0.55), ey1 = Math.min(gh - 1, maxY + (maxY - minY) * 0.25);
+    let hn2 = 0, hsx = 0, hsy = 0;
+    const headPts = [];
+    for (let p = 0; p < gw * gh; p++) {
+        const x = p % gw, y = (p / gw) | 0;
+        const isHead = label[p] === bestId || (x >= ex0 && x <= ex1 && y >= ey0 && y <= ey1 && lum[p] < 80 && lum[p] < backgroundBrightness - 35);
+        if (!isHead)
+            continue;
+        headPts.push(p);
+        hn2++;
+        hsx += x;
+        hsy += y;
+    }
+    const hcx = hn2 ? hsx / hn2 : cx, hcy = hn2 ? hsy / hn2 : cy;
+    for (const p of headPts) {
+        const dx = (p % gw) - hcx, dy = ((p / gw) | 0) - hcy;
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    const headN = Math.max(1, hn2);
+    // Principal axis of the blob; a face is taller than wide, so the major
+    // axis should be near-vertical — deviation from vertical = head tilt.
+    const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy); // major-axis angle from x-axis
+    let tilt = Math.abs(90 - Math.abs(theta * 180 / Math.PI));
+    if (tilt > 90)
+        tilt = 180 - tilt;
+    // Near-round blobs give a meaningless axis; only trust tilt when elongated.
+    const bw = maxX - minX + 1, bh = maxY - minY + 1;
+    // Elongation from covariance eigenvalues (bbox of a rotated face is square).
+    const tr = (sxx + syy) / headN, disc = Math.sqrt(Math.max(0, ((sxx - syy) / 2) ** 2 + sxy ** 2)) / headN;
+    const elong = Math.sqrt(Math.max(1e-9, tr / 2 + disc) / Math.max(1e-9, tr / 2 - disc));
+    if (elong < 1.18)
+        tilt = Math.min(tilt, 10);
+    // Major axis itself is the head's vertical (face taller than wide).
+    const upX = Math.cos(theta), upY = Math.sin(theta);
+    // Ensure "up" points up the frame, not down.
+    const sgn = upY > 0 ? -1 : 1;
+    const ux = upX * sgn, uy = upY * sgn; // head-up unit vector
+    const rx = -uy, ry = ux; // head-right unit vector
+    const halfW = bw / 2, halfH = bh / 2;
+    const pt = (alongRight, alongUp) => ({
+        x: (cx + rx * alongRight * halfW + ux * alongUp * halfH) / gw,
+        y: (cy + ry * alongRight * halfW + uy * alongUp * halfH) / gh,
+    });
+    const rect = (rc, uc, rw, uh) => [
+        pt(rc - rw, uc + uh), pt(rc + rw, uc + uh), pt(rc + rw, uc - uh), pt(rc - rw, uc - uh)
+    ];
+    const rois = [rect(0, 0.60, 0.28, 0.20), rect(-0.44, -0.05, 0.26, 0.30), rect(0.44, -0.05, 0.26, 0.30)];
+    // Forehead vs cheek skin/brightness inside those rotated ROIs (grid space).
+    const inRoi = (gx, gy, roi) => {
+        // point-in-convex-quad via consistent cross-product signs
+        let sign = 0;
+        for (let i = 0; i < 4; i++) {
+            const a = roi[i], b = roi[(i + 1) % 4];
+            const cross = (b.x * gw - a.x * gw) * (gy - a.y * gh) - (b.y * gh - a.y * gh) * (gx - a.x * gw);
+            if (cross !== 0) {
+                const s = Math.sign(cross);
+                if (sign && s !== sign)
+                    return false;
+                sign = s;
+            }
+        }
+        return true;
+    };
+    const roiStats = rois.map(roi => {
+        let n = 0, sk = 0, br = 0;
+        for (let gy = 0; gy < gh; gy += 2)
+            for (let gx = 0; gx < gw; gx += 2) {
+                if (!inRoi(gx, gy, roi))
+                    continue;
+                n++;
+                br += lum[gy * gw + gx];
+                if (skin[gy * gw + gx])
+                    sk++;
+            }
+        return { skinFrac: n ? sk / n : 0, bright: n ? br / n : 0 };
+    });
+    // Dark non-skin strip just above the skin blob = hair mass over forehead.
+    const hairRoi = rect(0, 1.20, 0.50, 0.16);
+    let hn = 0, hDark = 0;
+    for (let gy = 0; gy < gh; gy += 2)
+        for (let gx = 0; gx < gw; gx += 2) {
+            if (!inRoi(gx, gy, hairRoi))
+                continue;
+            hn++;
+            if (lum[gy * gw + gx] < 75 && !skin[gy * gw + gx])
+                hDark++;
+        }
+    const hairDarkFrac = hn ? hDark / hn : 0;
+    if (hairDarkFrac > 0.45)
+        roiStats[0].skinFrac *= 0.3;
+    return {
+        found: true, cx: cx / gw, cy: cy / gh,
+        widthFrac: bw / gw, heightFrac: bh / gh,
+        tiltDeg: Math.round(tilt * 10) / 10,
+        skinFraction: bestSize / Math.max(1, bw * bh),
+        faceBrightness: bright / bestSize, backgroundBrightness,
+        clippedFraction: clipped / bestSize,
+        foreheadSkinFraction: roiStats[0].skinFrac,
+        cheekSkinFraction: (roiStats[1].skinFrac + roiStats[2].skinFrac) / 2,
+        foreheadBrightness: roiStats[0].bright,
+        cheekBrightness: (roiStats[1].bright + roiStats[2].bright) / 2,
+        rois,
+    };
 }

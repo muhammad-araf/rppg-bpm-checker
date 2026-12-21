@@ -65,3 +65,25 @@ light flicker, motion channel, bad-ROI consensus, 60s breathing.
 - Kalman BPM tracking with artifact rejection, adaptive quality, breathing/HRV confidence.
 - 5-second pre-scan setup check, exposure advice, wellness interpretation, history streak/trend.
 - PWA manifest + service worker offline shell, install prompt, share/export, keyboard shortcuts (S start, X stop, D demo), reduced-motion support.
+
+## v2.4 — tilted / backlit / tracker-error fix
+- Root cause: an inner `const rn` in `sampleROI` shadowed the ROI skin
+  counter, so `rn++` threw "Assignment to constant variable" on skin pixels;
+  the loop catch then killed MediaPipe, showing "tracker error" and no
+  reading. Fixed.
+- MediaPipe: GPU delegate failure retries on CPU; exact failure reason is
+  shown. When straight-on detection fails, tracker retries downscaled and
+  rotated ±30°/±45° frames (tilted head), landmarks mapped back.
+- Fallback is now real skin-blob face detection (`detectSkinFace`), not a
+  fixed box: largest skin component, head tilt from skin+hair principal
+  axis, face-vs-background brightness (backlight), hair-over-forehead
+  detection, and forehead/cheek ROIs rotated with the head — cheek pulse
+  can carry a provisional reading when forehead is hair-covered.
+- Pre-scan catches BACKLIGHT / HEAD TILT / HAIR / NO FACE before the scan
+  with the exact fix; conditions stars are rated live even in fallback and
+  severe blockers cap the rating (tilted backlit face reads 2★, not good).
+- Auto-extend up to 2×15 s when no repeatable pulse, naming the top fix.
+- Tests: synthetic rotated (-40°/35°/-25°) backlit hair frames (tilt
+  recovered within ~1°), cheek-only provisional, and a browser test with a
+  tilted/backlit/hair fake-camera video + MediaPipe CDN blocked: pre-scan
+  named all three blockers, scan still read the true 72 BPM.

@@ -1,4 +1,4 @@
-import { estimate, estimateMultiRoi, compareManual, guidanceFor, BpmKalman, interpretResult, historyInsights, exposureAdvice } from '../dist/rppg.js';
+import { estimate, estimateMultiRoi, compareManual, guidanceFor, BpmKalman, interpretResult, historyInsights, exposureAdvice, detectSkinFace, diagnose, conditionsScore } from '../dist/rppg.js';
 let fail = 0;
 function synth(bpm, secs=30, noise=0.15, motion=0.3, seed=1){
   let s=seed; const rnd=()=>{s=(s*1103515245+12345)%2147483648;return s/2147483648-0.5};
@@ -178,5 +178,56 @@ for(const [name,base,amp] of [['light skin',[205,160,135],.6],['medium skin',[16
     if(!isFinite(e.confidence)||e.confidence<0||e.confidence>100)finite=false;}
   console.log(`v2.3 stress 25 estimates finite=${finite} ${finite?'PASS':'FAIL'}`); if(!finite)fail++;
 }
-console.log(fail?`FAILURES: ${fail}`:'V2.3 ALL PASS');
+// --- v2.4: tilted + backlit + hair screenshot class ---
+function frame({angDeg=0,bg=[245,240,225],skin=[165,120,95],hair=true}={}){
+  const W=320,H=240,px=new Uint8ClampedArray(W*H*4),ang=angDeg*Math.PI/180;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4;let[r,g,b]=bg;
+    const dx=x-160,dy=y-125,u=dx*Math.cos(ang)+dy*Math.sin(ang),v=-dx*Math.sin(ang)+dy*Math.cos(ang);
+    if((u/55)**2+(v/78)**2<1){if(hair&&v<-38){r=35;g=28;b=24}else{[r,g,b]=skin}}
+    px[i]=r;px[i+1]=g;px[i+2]=b;px[i+3]=255;}
+  return detectSkinFace(px,W,H);
+}
+for(const a of [-40,35,-25]){
+  const f=frame({angDeg:a});
+  const ok=f.found&&Math.abs(f.tiltDeg-Math.abs(a))<=6&&f.backgroundBrightness>f.faceBrightness*1.4
+    &&f.cheekSkinFraction-f.foreheadSkinFraction>0.25&&f.rois.length===3;
+  console.log(`v2.4 rotated ${a}deg: tilt=${f.tiltDeg} faceBr=${Math.round(f.faceBrightness)} bgBr=${Math.round(f.backgroundBrightness)} foreSkin=${f.foreheadSkinFraction.toFixed(2)} cheekSkin=${f.cheekSkinFraction.toFixed(2)} ${ok?'PASS':'FAIL'}`);
+  if(!ok)fail++;
+}
+{ const up=frame({angDeg:0,bg:[150,152,155],hair:false});
+  const ok=up.found&&up.tiltDeg<=5&&up.foreheadSkinFraction>0.8;
+  console.log(`v2.4 upright clean: tilt=${up.tiltDeg} foreSkin=${up.foreheadSkinFraction.toFixed(2)} ${ok?'PASS':'FAIL'}`);
+  if(!ok)fail++;
+  const blank=detectSkinFace(new Uint8ClampedArray(320*240*4).fill(240),320,240);
+  console.log(`v2.4 blank frame found=${blank.found} ${!blank.found?'PASS':'FAIL'}`);
+  if(blank.found)fail++;
+}
+{ // diagnostics + guidance + conditions must name tilt/backlight/hair exactly
+  const cap={faceBrightness:95,backgroundBrightness:235,headTiltDeg:40,foreheadSkinFraction:.3,
+    cheekSkinFraction:.95,foreheadBrightness:60,cheekBrightness:120,trackerFailed:true,
+    faceWidthFraction:.35,motion:.2,skinFraction:.6,fps:30,faceLostFraction:0};
+  const d=diagnose({snrDb:-4,fullSnrDb:-6,peakRatio:4,agreement:20,posBpm:70,chromBpm:90,
+    support:2,totalWindows:20,supportRatio:.1,chromSupport:1,dur:30},cap);
+  const codes=d.map(x=>x.code);
+  const g=guidanceFor(cap), cond=conditionsScore(cap);
+  const ok=codes.includes('backlight')&&codes.includes('head-tilt')&&codes.includes('forehead-covered')
+    &&codes.includes('tracker-failed')&&/behind you/i.test(g)&&cond.stars<=2;
+  console.log(`v2.4 screenshot diagnostics: ${codes.join(' > ')} guidance="${g}" stars=${cond.stars} ${ok?'PASS':'FAIL'}`);
+  if(!ok)fail++;
+  const gTilt=guidanceFor({headTiltDeg:38,faceBrightness:150,backgroundBrightness:140});
+  console.log(`v2.4 tilt guidance="${gTilt}" ${/Straighten your head/.test(gTilt)?'PASS':'FAIL'}`);
+  if(!/Straighten your head/.test(gTilt))fail++;
+}
+{ // cheek-only provisional: forehead ROI is hair noise, cheeks carry pulse
+  const cheek1=toneTrace({base:[165,120,95],amp:.35,seed:31,noise:2.2});
+  const cheek2=toneTrace({base:[168,122,97],amp:.35,seed:32,noise:2.2});
+  const rnd=rng(4242);const hair=Array.from({length:900},(_,i)=>({t:i/30,r:40+10*rnd(),g:34+10*rnd(),b:30+10*rnd()}));
+  const rc=estimateMultiRoi([hair,cheek1,cheek2],30,
+    {headTiltDeg:35,faceBrightness:95,backgroundBrightness:230,foreheadSkinFraction:.25,cheekSkinFraction:.9,trackerFailed:true},
+    [0.05,0.9,0.9]);
+  const ok=rc.estimate.bpm!=null&&Math.abs(rc.estimate.bpm-72)<=5;
+  console.log(`v2.4 cheek provisional=${rc.estimate.bpm} quality=${rc.estimate.quality} rois=${rc.roiBpms.join('/')} ${ok?'PASS':'FAIL'}`);
+  if(!ok)fail++;
+}
+console.log(fail?`FAILURES: ${fail}`:'V2.4 ALL PASS');
 process.exit(fail?1:0);
