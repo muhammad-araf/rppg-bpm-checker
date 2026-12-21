@@ -11,9 +11,40 @@ export function resample(samples, fs = 30) {
         while (j < samples.length - 2 && samples[j + 1].t < t)
             j++;
         const a = samples[j], b = samples[j + 1], f = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 0;
-        out.push({ t, r: a.r + (b.r - a.r) * f, g: a.g + (b.g - a.g) * f, b: a.b + (b.b - a.b) * f });
+        out.push({ t, r: a.r + (b.r - a.r) * f, g: a.g + (b.g - a.g) * f, b: a.b + (b.b - a.b) * f, motion: (a.motion ?? 0) + ((b.motion ?? 0) - (a.motion ?? 0)) * f });
     }
     return out;
+}
+// v2.1 motion-artifact removal: median despike + regress out the measured
+// head-motion channel (landmark velocity from the UI) from each colour
+// channel. Motion creates colour swings bigger than the pulse; removing the
+// part linearly explained by measured motion keeps the pulse component.
+export function removeMotionArtifact(samples) {
+    if (samples.length < 30)
+        return samples.slice();
+    // despike only extreme outliers (>5 local MADs) — blanket median filtering
+    // would erase the tiny pulse in weak signals (regression caught in tests)
+    const med3 = (a) => a.map((v, i) => {
+        const w = a.slice(Math.max(0, i - 4), Math.min(a.length, i + 5));
+        const med = [...w].sort((x, y) => x - y)[Math.floor(w.length / 2)];
+        const mad = mean(w.map(x => Math.abs(x - med))) || 1e-9;
+        return Math.abs(v - med) > 5 * mad + 3 ? med : v;
+    });
+    const R = med3(samples.map(x => x.r)), G = med3(samples.map(x => x.g)), B = med3(samples.map(x => x.b));
+    const mot = samples.map(x => x.motion ?? 0), mm = mean(mot), mv = mean(mot.map(v => (v - mm) ** 2));
+    const regress = (ch) => {
+        if (mv < 1e-9)
+            return ch;
+        const mc = mean(ch);
+        let cov = 0;
+        ch.forEach((v, i) => cov += (mot[i] - mm) * (v - mc));
+        const beta = cov / (mv * ch.length);
+        // cap correction so a motion channel correlated with pulse cannot erase it
+        const cap = 2.5 * std(ch);
+        return ch.map((v, i) => v - Math.max(-cap, Math.min(cap, beta * (mot[i] - mm))));
+    };
+    const R2 = regress(R), G2 = regress(G), B2 = regress(B);
+    return samples.map((x, i) => ({ ...x, r: R2[i], g: G2[i], b: B2[i] }));
 }
 export function posSignal(s, fs = 30) {
     const n = s.length, w = Math.round(1.6 * fs), h = new Array(n).fill(0), cnt = new Array(n).fill(0);
@@ -126,7 +157,10 @@ export function spectralPeak(xIn, fs = 30) {
     const snrDb = 10 * Math.log10((sig + 1e-12) / (noise + 1e-12));
     const sorted = spec.map(s => s.power).sort((a, b) => a - b);
     const peakRatio = spec[pk].power / (sorted[Math.floor(sorted.length / 2)] + 1e-12);
-    return { bpm, snrDb, peakRatio, signal: x, spectrum: spec };
+    // v2.1 adaptive bandpass: narrow around the found peak for waveform/HRV,
+    // rejecting motion/light energy far from the pulse frequency.
+    const f0 = bpm / 60, narrow = bandpass(detrend(xIn), fs, Math.max(0.65, f0 - 0.35), Math.min(3.2, f0 + 0.35));
+    return { bpm, snrDb, peakRatio, signal: narrow, spectrum: spec };
 }
 function candidate(s, fs) {
     const pos = spectralPeak(posSignal(s, fs), fs);
@@ -226,13 +260,26 @@ export function breathingEstimate(samplesIn, fs = 30) {
     const s = resample(samplesIn, fs);
     if (s.length < 15 * fs)
         return { ratePerMin: null, confidence: 0, snrDb: -99 };
-    const mg = mean(s.map(x => x.g)) || 1;
-    const slow = s.map(x => x.g / mg);
-    const pk = peakInBand(slow, fs, 0.08, 0.6);
-    const rate = pk.f * 60;
-    const confidence = Math.round(Math.max(0, Math.min(95, (pk.snrDb + 4) * 9 + Math.min(25, 8 * Math.log10(Math.max(1, pk.peakRatio))))));
-    const ok = rate >= 6 && rate <= 30 && pk.snrDb > -2 && pk.peakRatio > 4;
-    return { ratePerMin: ok ? Math.round(rate * 10) / 10 : null, confidence: ok ? confidence : Math.min(confidence, 35), snrDb: pk.snrDb };
+    // v2.1: three independent slow components must roughly agree —
+    // green brightness, red brightness, and pulse-amplitude envelope.
+    const mg = mean(s.map(x => x.g)) || 1, mr = mean(s.map(x => x.r)) || 1;
+    const pulse = bandpass(detrend(posSignal(s, fs)), fs);
+    const envRaw = pulse.map(Math.abs);
+    const env = envRaw.map((_, i) => mean(envRaw.slice(Math.max(0, i - 15), Math.min(envRaw.length, i + 16))));
+    const methods = [s.map(x => x.g / mg), s.map(x => x.r / mr), env]
+        .map(sig => peakInBand(sig, fs, 0.08, 0.6))
+        .map(pk => ({ rate: pk.f * 60, snrDb: pk.snrDb, peakRatio: pk.peakRatio }))
+        .filter(m => m.rate >= 6 && m.rate <= 30 && m.snrDb > -3 && m.peakRatio > 3);
+    if (!methods.length)
+        return { ratePerMin: null, confidence: 20, snrDb: -5 };
+    const rates = methods.map(m => m.rate).sort((a, b) => a - b);
+    const med = rates[Math.floor(rates.length / 2)];
+    const agreeing = methods.filter(m => Math.abs(m.rate - med) <= 2.5);
+    const best = agreeing.reduce((a, m) => m.snrDb > a.snrDb ? m : a, agreeing[0]);
+    const confidence = Math.round(Math.max(0, Math.min(95, (best.snrDb + 4) * 8 + Math.min(20, 7 * Math.log10(Math.max(1, best.peakRatio))) + (agreeing.length - 1) * 12)));
+    const ok = best.snrDb > -2 && best.peakRatio > 4;
+    return { ratePerMin: ok ? Math.round(med * 10) / 10 : null,
+        confidence: ok ? confidence : Math.min(confidence, 35), snrDb: best.snrDb };
 }
 // HRV from detected pulse peaks on the bandpassed POS waveform. IBIs outside
 // median +/-30% are rejected as missed/extra beats. RMSSD/SDNN in ms with a
@@ -263,7 +310,14 @@ export function hrvFromSignal(xIn, bpm, fs = 30) {
     }
     if (peaks.length < 10)
         return { ...empty, beats: peaks.length };
-    let ibis = peaks.slice(1).map((v, i) => (v - peaks[i]) / fs * 1000);
+    const frac = (idx) => {
+        if (idx <= 0 || idx >= x.length - 1)
+            return idx;
+        const a = x[idx - 1], b = x[idx], c = x[idx + 1], d = a - 2 * b + c;
+        return idx + (d ? 0.5 * (a - c) / d : 0);
+    };
+    const ft = peaks.map(frac);
+    let ibis = ft.slice(1).map((v, i) => (v - ft[i]) / fs * 1000);
     const med = median(ibis);
     ibis = ibis.filter(v => v > med * 0.7 && v < med * 1.3 && v >= 350 && v <= 1600);
     if (ibis.length < 9)
@@ -325,7 +379,7 @@ export function conditionsScore(cap = {}) {
     return { stars, score, light, position, stillness, face, label };
 }
 export function estimate(samplesIn, fs = 30, capture = {}) {
-    const s = resample(samplesIn, fs);
+    const s = removeMotionArtifact(resample(samplesIn, fs));
     const dur = s.length / fs;
     // Multi-window: full trace plus overlapping sub-windows. One motion burst or
     // light change used to poison the whole 30 s and blank the reading even
@@ -426,4 +480,58 @@ export function estimate(samplesIn, fs = 30, capture = {}) {
         signal: best.signal, spectrum: best.spectrum,
         breathing, hrv, conditions, waveform, recoveryIndex,
     };
+}
+export function estimateMultiRoi(traces, fs = 30, capture = {}, skinWeights = []) {
+    const ests = traces.filter(t => t.length >= 8 * fs).map(t => estimate(t, fs, capture));
+    if (!ests.length)
+        throw new Error('no ROI trace long enough');
+    const weights = ests.map((e, i) => Math.max(0.05, (e.confidence / 100) ** 2
+        * (skinWeights[i] ?? 0.7) * (e.quality === 'none' ? 0.15 : 1)));
+    const pairs = ests.map((e, i) => ({ bpm: e.bpm, w: weights[i] })).filter(p => p.bpm != null)
+        .sort((a, b) => a.bpm - b.bpm);
+    let consensus = null;
+    if (pairs.length) {
+        const tot = pairs.reduce((s, p) => s + p.w, 0);
+        let acc = 0;
+        for (const p of pairs) {
+            acc += p.w;
+            if (acc >= tot / 2) {
+                consensus = p.bpm;
+                break;
+            }
+        }
+    }
+    const best = ests.reduce((a, e) => e.confidence > a.confidence ? e : a, ests[0]);
+    const valid = ests.map(e => e.bpm).filter((v) => v != null);
+    const agreement = valid.length > 1 ? Math.max(...valid) - Math.min(...valid) : 0;
+    const merged = { ...best };
+    if (consensus != null) {
+        merged.bpm = consensus;
+        if (agreement <= 6 && best.quality === 'provisional' && best.confidence >= 42) {
+            merged.quality = 'good';
+            merged.accepted = true;
+        }
+        merged.reason = best.reason + ` · ROI consensus ${valid.join('/') || '—'} BPM`;
+    }
+    return { estimate: merged, roiBpms: ests.map(e => e.bpm), roiWeights: weights, agreement };
+}
+// Manual pulse-count calibration comparison (never silently adjusts reading)
+export function compareManual(bpm, manualBpm) {
+    if (bpm == null || !(manualBpm > 0))
+        return null;
+    const diff = bpm - manualBpm, pct = Math.abs(diff) / manualBpm * 100;
+    return { diff, pct: Math.round(pct * 10) / 10,
+        verdict: pct <= 3 ? 'Excellent match' : pct <= 7 ? 'Good match' : pct <= 12 ? 'Fair — check light/stillness' : 'Large gap — retake in better conditions' };
+}
+// One live guidance line from the weakest measured condition
+export function guidanceFor(cap = {}) {
+    const c = conditionsScore(cap);
+    const items = [
+        ['light', c.light, 'Face the light — bright, even, not behind you'],
+        ['position', c.position, 'Move closer and centre your face in the oval'],
+        ['stillness', c.stillness, 'Stay still — rest chin, do not talk'],
+        ['face', c.face, 'Keep forehead and both cheeks visible']
+    ];
+    items.sort((a, b) => a[1] - b[1]);
+    return items[0][1] >= 85 ? 'Perfect — hold this position' : items[0][2];
 }

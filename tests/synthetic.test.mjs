@@ -1,4 +1,4 @@
-import { estimate } from '../dist/rppg.js';
+import { estimate, estimateMultiRoi, compareManual, guidanceFor } from '../dist/rppg.js';
 let fail = 0;
 function synth(bpm, secs=30, noise=0.15, motion=0.3, seed=1){
   let s=seed; const rnd=()=>{s=(s*1103515245+12345)%2147483648;return s/2147483648-0.5};
@@ -113,5 +113,51 @@ console.log(fail?`${fail} TOTAL FAILURES`:'ALL PASS (incl. regression)');
   console.log(`v2 waveform pts=${e.waveform.length} recovery=${e.recoveryIndex}`);
   if(e.waveform.length<100)fail++;
 }
-console.log(fail?`FAILURES: ${fail}`:'V2 ALL PASS');
+
+
+// --- v2.1: skin tones, flicker, motion channel, multi-ROI, calibration ---
+function toneTrace({base,amp,bpm=72,secs=30,noise=1,seed=5,flicker=0,motionAmp=0,breath=0}){
+  const rnd=rng(seed*31337),out=[];
+  for(let i=0;i<secs*30;i++){const t=i/30;
+    const p=Math.sin(2*Math.PI*bpm/60*t)+.3*Math.sin(4*Math.PI*bpm/60*t+.6);
+    const fl=1+flicker*Math.sin(2*Math.PI*0.9*t);
+    const br=1+0.03*Math.sin(2*Math.PI*breath/60*t);
+    const mot=motionAmp*Math.sin(2*Math.PI*0.45*t);
+    out.push({t,motion:mot,
+      r:(base[0]-1.2*amp*p+6*mot)*fl*br+noise*rnd(),
+      g:(base[1]-2.2*amp*p+8*mot)*fl*br+noise*rnd(),
+      b:(base[2]-0.7*amp*p+5*mot)*fl*br+noise*rnd()});}
+  return out;}
+for(const [name,base,amp] of [['light skin',[205,160,135],.6],['medium skin',[165,120,95],.45],['deep skin',[105,72,55],.3]]){
+  let shown=0,within=0;
+  for(let seed=1;seed<=6;seed++){const e=estimate(toneTrace({base,amp,seed,noise:1.2}));
+    if(e.bpm!=null){shown++;if(Math.abs(e.bpm-72)<=5)within++;}}
+  const ok=shown>=5&&within>=5;
+  console.log(`v2.1 ${name}: shown ${shown}/6 within5 ${within}/6 ${ok?'PASS':'FAIL'}`); if(!ok)fail++;
+}
+{ // light flicker + measured motion artifact channel
+  let within=0;
+  for(let seed=1;seed<=6;seed++){const e=estimate(toneTrace({base:[165,120,95],amp:.5,seed,noise:1,flicker:.02,motionAmp:1}));
+    if(e.bpm!=null&&Math.abs(e.bpm-72)<=5)within++;}
+  console.log(`v2.1 flicker+motion-channel within5 ${within}/6 ${within>=5?'PASS':'FAIL'}`); if(within<5)fail++;
+}
+{ // multi-ROI: one ROI pure noise (hair/glare), two good -> consensus wins
+  const good1=toneTrace({base:[165,120,95],amp:.5,seed:11});
+  const good2=toneTrace({base:[170,125,98],amp:.5,seed:12});
+  const rnd=rng(999); const bad=Array.from({length:900},(_,i)=>({t:i/30,r:60+8*rnd(),g:55+8*rnd(),b:50+8*rnd()}));
+  const rc=estimateMultiRoi([bad,good1,good2],30,{},[0.2,0.9,0.9]);
+  const ok=rc.estimate.bpm!=null&&Math.abs(rc.estimate.bpm-72)<=3;
+  console.log(`v2.1 multi-ROI consensus=${rc.estimate.bpm} rois=${rc.roiBpms.join('/')} ${ok?'PASS':'FAIL'}`); if(!ok)fail++;
+}
+{ // 60s accuracy mode trace + breathing 12 multi-method
+  const e=estimate(toneTrace({base:[165,120,95],amp:.4,secs:60,seed:21,noise:1.2,breath:12}));
+  const ok=e.bpm!=null&&Math.abs(e.bpm-72)<=3&&e.breathing.ratePerMin!=null&&Math.abs(e.breathing.ratePerMin-12)<=2;
+  console.log(`v2.1 60s bpm=${e.bpm} breathing=${e.breathing.ratePerMin} conf=${e.confidence} ${ok?'PASS':'FAIL'}`); if(!ok)fail++;
+}
+{
+  const c=compareManual(74,72), g=guidanceFor({faceBrightness:60,backgroundBrightness:190,motion:.1,faceWidthFraction:.45});
+  const ok=c&&c.pct<3&&/light/i.test(g);
+  console.log(`v2.1 calibration pct=${c?.pct} guidance="${g}" ${ok?'PASS':'FAIL'}`); if(!ok)fail++;
+}
+console.log(fail?`FAILURES: ${fail}`:'V2.1 ALL PASS');
 process.exit(fail?1:0);

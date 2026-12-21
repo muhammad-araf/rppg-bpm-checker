@@ -47,3 +47,13 @@ history + trend in localStorage; JSON/CSV/print export; downloadable result
 card (photo optional, on-device only). Blood pressure, BMI and SpO2 are
 shown as **not measured** — never invented. Full analysis:
 [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md).
+
+## v2.1 — accuracy + guidance upgrade
+Multi-ROI weighted consensus (forehead/cheeks independently, bad ROI down-weighted),
+measured motion-channel artifact regression, outlier-only despiking, adaptive
+narrow bandpass around the pulse peak, illumination-normalised skin chromaticity,
+EMA landmark smoothing, 3-method breathing consensus, sub-sample HRV peak timing,
+Quick 30s / Accuracy 60s modes, live text+voice guidance, auto-extend +15s segment
+when no repeatable pulse, manual pulse-count calibration comparison (never silently
+adjusts), history insights. Synthetic tests cover light/medium/deep skin tones,
+light flicker, motion channel, bad-ROI consensus, 60s breathing.

@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PulseScan — Honest Webcam Vitals (rPPG) v2</title>
+<title>PulseScan — Honest Webcam Vitals (rPPG) v2.1</title>
 <meta name="description" content="30-second on-device face scan: heart rate, breathing, HRV and signal quality with honest confidence. No fake BP/BMI.">
 <style>
 :root{--ink:#0a1512;--teal:#0c4a38;--mint:#b9f0c9;--coral:#e4572e;--paper:#f6f3ec;--card:#fffdf8;--line:#ddd6c7;--muted:#687066;--gold:#e8a13a}
@@ -69,10 +69,10 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-size:14.5px}
 .mini b{font-family:ui-monospace,monospace;font-size:23px}
 section.wide{max-width:1180px;margin:0 auto;padding:8px 16px 18px;scroll-margin-top:96px}
 #results{display:none}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
-@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:480px){.grid{grid-template-columns:1fr 1fr}.bpm{font-size:72px}.cond{max-width:94%;font-size:9px;letter-spacing:1px;padding:6px 10px}.count{width:48px;height:48px}.count i{width:36px;height:36px;font-size:14px}header h1{font-size:24px}}
-.metric{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.metric b{font-size:27px}.metric{padding:12px}.bpm{font-size:72px}.cond{max-width:94%;font-size:9px;letter-spacing:1px;padding:6px 10px}.count{width:48px;height:48px}.count i{width:36px;height:36px;font-size:14px}header h1{font-size:24px}}
+.metric{min-width:0;overflow-wrap:break-word;background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px}
 .metric small{display:block;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);font-weight:800}
 .metric b{font-family:ui-monospace,monospace;font-size:36px;line-height:1.15}
 .metric span{color:var(--muted);font-size:13px}.metric p{margin:6px 0 0;font-size:12.5px;color:#555a50;line-height:1.45}
@@ -89,7 +89,7 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 @media print{header,.hero,main,#compare,#historySec,footer,.row{display:none!important}#results{display:block!important}}
 </style></head><body>
 <header><div><h1>Pulse<span>Scan</span> · rPPG</h1><p>30-second face scan. Video never leaves this device.</p></div>
-<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.0</span></span></nav></header>
+<nav aria-label="Sections"><a href="#scan">Scan</a><a href="#results">Results</a><a href="#historySec">History</a><a href="#compare">Compare</a><span class="badge">POS + CHROM · on-device · <span id="version">v2.1</span></span></nav></header>
 <div class="hero"><div><h2>Real vitals from a face scan — <em>only what the camera can honestly measure.</em></h2>
 <p>Heart rate, breathing rate, HRV and signal quality in 30 seconds, with live measurement-condition stars so you fix light and position <b>before</b> the scan, not after a bad result.</p></div>
 <div class="honest"><b>Our honesty advantage:</b> big platforms advertise 30–100+ markers including blood pressure and BMI. FDA clearances in this field cover pulse + breathing. We show measured metrics with confidence — and label BP / BMI / SpO<sub>2</sub> as <b>not measured</b>, never invented.</div></div>
@@ -99,6 +99,11 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 <div class="cond" id="condBox">MEASUREMENT CONDITIONS<span class="stars" id="condStars" aria-live="polite">☆☆☆☆☆</span><span id="condLabel">Start camera to rate conditions</span></div>
 <div class="oval" aria-hidden="true"></div>
 <div class="count" id="countRing" aria-hidden="true"><i id="countNum">30</i></div><img id="photo" alt="Your captured photo at the end of the measurement"><canvas id="overlay"></canvas><div id="resultBadge"><b id="badgeBpm">--</b><span id="badgeLabel">BPM · complete</span></div></div>
+ <div class="row" role="group" aria-label="Scan mode">
+ <button id="mode30" class="mint">Quick 30s</button>
+ <button id="mode60" class="secondary">Accuracy 60s</button>
+ <label class="chk" style="margin:0"><input type="checkbox" id="voiceGuide"> Voice guidance</label></div>
+ <p id="guidance" class="small" aria-live="polite" style="font-weight:700;color:var(--teal)">Guidance will appear here during the scan.</p>
  <div class="row"><button id="start">Start camera &amp; measure</button>
  <button id="stop" class="secondary" disabled>Stop</button>
  <button id="retake">Retake / measure again</button>
@@ -145,7 +150,12 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 <div class="grid" id="metricGrid"></div>
 <canvas id="wave" width="1000" height="180" aria-label="Pulse waveform"></canvas>
 <p class="small">Pulse waveform from the cleanest window. HRV is estimated from detected beats in a 30 s scan — useful for trends, not diagnosis. Recovery index is an <b>experimental</b> transparent formula from RMSSD + heart rate only; it is not a stress or medical measurement.</p>
-<label class="chk"><input type="checkbox" id="sharePhoto" checked> Include my photo on the downloadable result card (photo stays on this device)</label>
+<div class="row" style="align-items:center">
+ <label class="small"><b>Calibration check:</b> count your wrist pulse for 30s, double it, enter BPM
+ <input id="manualBpm" type="number" min="30" max="220" placeholder="e.g. 72" style="padding:9px;border-radius:10px;border:1px solid var(--line);width:110px"></label>
+ <button id="calBtn" class="secondary">Compare</button>
+ <span id="calOut" class="small" aria-live="polite"></span></div>
+ <label class="chk"><input type="checkbox" id="sharePhoto" checked> Include my photo on the downloadable result card (photo stays on this device)</label>
 <div class="row">
 <button id="dlCard" class="mint">Download result card (PNG)</button>
 <button id="dlJson" class="secondary">Export JSON</button>
@@ -156,7 +166,7 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 <section class="wide" id="historySec" aria-label="History"><div class="card">
 <div class="kicker">ON THIS DEVICE ONLY</div><h3 style="font-size:24px;margin:6px 0 0">History &amp; trend</h3>
 <div class="hist"><div><canvas id="trend" width="640" height="220" aria-label="Heart rate trend"></canvas>
-<p class="small">Heart-rate trend from saved scans (browser local storage, never uploaded).</p></div>
+<p class="small">Heart-rate trend from saved scans (browser local storage, never uploaded).</p><p class="small" id="histInsights"></p></div>
 <div><div id="histList" class="small">No saved scans yet.</div>
 <div class="row"><button id="clearHist" class="secondary">Clear history</button></div></div></div>
 </div></section>
@@ -170,19 +180,19 @@ footer{max-width:1180px;margin:0 auto;padding:10px 16px 34px;color:var(--muted);
 <tr><td><b>FaceHeart</b></td><td>~50 s</td><td>HR, RR, BP, SpO<sub>2</sub>, AFib…</td><td>FDA: HR + breathing</td><td>30 s, provisional reading instead of blank</td></tr>
 <tr><td><b>NuraLogix Anura</b></td><td>30 s, cloud</td><td>100+ parameters / risk scores</td><td>FDA: pulse + breathing</td><td>100% on-device, no cloud video, no account</td></tr>
 <tr><td><b>Philips rPPG</b></td><td>Continuous, 1–5 m</td><td>HR + breathing</td><td>IP licensing, no public clearance found</td><td>Anyone can use it now, free, with export + history</td></tr>
-<tr><td><b>PulseScan v2</b></td><td><b>30 s guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
+<tr><td><b>PulseScan v2.1</b></td><td><b>30 s quick / 60 s accuracy guided</b></td><td>HR, breathing, HRV, waveform, quality</td><td>Wellness only — not a medical device</td><td><b>Honest confidence, why-low reasons, conditions stars, photo result, history, export</b></td></tr>
 </tbody></table>
 <p class="small">Full competitor report with sources and roadmap is in the project repo (COMPETITOR_ANALYSIS.md).</p>
 </div></section>
 <footer><b>Not a medical device.</b> General wellness only. Camera heart-rate accuracy: still/bright ±1–3 BPM, normal home ±2–5 BPM, poor conditions low-confidence or no reading. Blood pressure, BMI and SpO<sub>2</sub> are not measured by this app. Consult a healthcare professional for health concerns.</footer>
 
 <script type="module">
-import { estimate, conditionsScore } from './dist/rppg.js?v=20261221c';
+import { estimate, estimateMultiRoi, compareManual, guidanceFor, conditionsScore } from './dist/rppg.js?v=20261221d';
 const $=id=>document.getElementById(id);
 const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
 const wctx=work.getContext('2d',{willReadFrequently:true});
-let stream=null, running=false, landmarker=null, samples=[], startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
+let stream=null, running=false, landmarker=null, samples=[], roiSamples=[[],[],[]], roiSkin=[0,0,0], smoothLm=null, targetDur=30, baseDur=30, extended=false, lastGuidance='', startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
 let watchdog=0, lastSampleAt=0, loopErrors=0, fallbackWarned=false;
 // Capture-quality evidence for the "Why confidence is low" panel.
 let capFrames=[], faceFrames=0, totalFrames=0, frameTimes=[], motionPeak=0, lastFrameMetrics=null;
@@ -240,12 +250,12 @@ function sampleROI(polys){
   wctx.drawImage(video,0,0,320,240);
   const img=wctx.getImageData(0,0,320,240).data;
   let R=0,G=0,B=0,n=0,total=0,FR=0,FG=0,FB=0,fn=0,AR=0,AG=0,AB=0,bright=0,clipped=0,dark=0;
-  const roiSkin=[],roiBright=[];
+  const roiSkin=[],roiBright=[],roiRgb=[];
   polys.forEach((p,pi)=>{
     const xs=p.map(q=>q.x),ys=p.map(q=>q.y);
     const x0=Math.max(0,Math.floor(Math.min(...xs))),x1=Math.min(319,Math.ceil(Math.max(...xs)));
     const y0=Math.max(0,Math.floor(Math.min(...ys))),y1=Math.min(239,Math.ceil(Math.max(...ys)));
-    let rn=0,rt=0,rb=0,rfn=0;
+    let rn=0,rt=0,rb=0,rfn=0,rR=0,rG=0,rB=0;
     for(let y=y0;y<y1;y+=3)for(let x=x0;x<x1;x+=3){
       if(!inPoly(x,y,p))continue; total++;rt++;
       const i=(y*320+x)*4,r=img[i],g=img[i+1],b=img[i+2];
@@ -255,10 +265,11 @@ function sampleROI(polys){
       if(r>=252||g>=252||b>=252||r<=8||g<=8)continue;                 // saturated / too dark
       FR+=r;FG+=g;FB+=b;fn++;rfn++;                                    // fallback pool
       const cb=128-0.168*r-0.331*g+0.5*b, cr=128+0.5*r-0.419*g-0.081*b;
-      if(cb<60||cb>150||cr<115||cr>195)continue;                       // broad skin locus (all tones/light)
-      R+=r;G+=g;B+=b;n++;rn++;
+      const sum=r+g+b||1, rn=r/sum, gn=g/sum;                            // illumination-normalised chromaticity
+      if(cb<55||cb>155||cr<110||cr>200||rn<0.30||rn>0.55||gn<0.22||gn>0.42)continue; // skin locus, all tones
+      R+=r;G+=g;B+=b;n++;rn++;rR+=r;rG+=g;rB+=b;
     }
-    roiSkin[pi]=rt?rn/rt:0;roiBright[pi]=rt?rb/rt:0;
+    roiSkin[pi]=rt?rn/rt:0;roiBright[pi]=rt?rb/rt:0;roiRgb[pi]=rn>15?{r:rR/rn,g:rG/rn,b:rB/rn}:null;
   });
   skinFrac=total?n/total:0;
   // Background brightness from frame borders (window/light behind the user
@@ -278,17 +289,24 @@ function sampleROI(polys){
   };
   // Skin filter must never starve the pipeline (tone/lighting dependent):
   // if too few pixels pass, fall back to all usable ROI pixels this frame.
-  if(n>40)return{r:R/n,g:G/n,b:B/n};
-  if(fn>40)return{r:FR/fn,g:FG/fn,b:FB/fn};
+  if(n>40)return{r:R/n,g:G/n,b:B/n,rois:roiRgb,roiSkin};
+  if(fn>40)return{r:FR/fn,g:FG/fn,b:FB/fn,rois:roiRgb,roiSkin};
   // Last resort: all ROI pixels, so sampling never silently starves while
   // frames arrive (confidence/diagnostics will flag the poor quality).
-  return total>40?{r:AR/total,g:AG/total,b:AB/total}:null;
+  return total>40?{r:AR/total,g:AG/total,b:AB/total,rois:roiRgb,roiSkin}:null;
 }
 function drawOverlay(polys){
   overlay.width=video.videoWidth||640;overlay.height=video.videoHeight||480;
   octx.clearRect(0,0,overlay.width,overlay.height);octx.strokeStyle='#ff7a4d';octx.lineWidth=3;
   const sx=overlay.width/320,sy=overlay.height/240;
   for(const p of polys){octx.beginPath();p.forEach((q,i)=>i?octx.lineTo(q.x*sx,q.y*sy):octx.moveTo(q.x*sx,q.y*sy));octx.closePath();octx.stroke()}
+}
+function currentEstimate(){
+  const cap=captureMetrics();
+  try{ if(roiSamples.some(t=>t.length>240))
+    return estimateMultiRoi(roiSamples.map(t=>t.slice(-65*30)),30,cap,roiSkin).estimate;
+  }catch(e){}
+  return estimate(samples.slice(-65*30),30,cap);
 }
 function setQ(id,cls){$(id).className='dot '+cls}
 function drawGraph(sig){
@@ -314,7 +332,7 @@ function showWhy(e,elapsed){
   }));
 }
 function show(e,elapsed){
-  $('progress').style.width=Math.min(100,elapsed/30*100)+'%';
+  $('progress').style.width=Math.min(100,elapsed/targetDur*100)+'%';
   $('vSnr').textContent=e.snrDb.toFixed(1)+' dB';
   $('vAgree').textContent=e.posBpm.toFixed(0)+' / '+e.chromBpm.toFixed(0)+' BPM';
   $('vConf').textContent=e.confidence+'%'+(e.quality==='provisional'?' (low)':'');
@@ -325,7 +343,7 @@ function show(e,elapsed){
     const sorted=[...bpmHist].sort((a,b)=>a-b),med=sorted[Math.floor(sorted.length/2)];
     if(!bestSoFar||e.confidence>=bestSoFar.confidence)bestSoFar={bpm:med,confidence:e.confidence,quality:e.quality};
     $('bpm').textContent=(e.quality==='provisional'?'~':'')+med;
-    $('verdict').textContent=(elapsed>=30?'Final reading. ':'Measuring — keep still. ')+e.reason+'.';
+    $('verdict').textContent=(elapsed>=targetDur?'Final reading. ':'Measuring — keep still. ')+e.reason+'.';
   }else if(bestSoFar&&elapsed>=10){
     // Never blank out a reading the graph already supported; keep best-so-far.
     $('bpm').textContent='~'+bestSoFar.bpm;
@@ -349,12 +367,16 @@ async function loop(){
 function loopFrame(){
   const now=performance.now()/1000;
   const elapsed=now-startT;
-  $('progress').style.width=Math.min(100,elapsed/30*100)+'%';
+  $('progress').style.width=Math.min(100,elapsed/targetDur*100)+'%';
   frameTimes.push(elapsed);totalFrames++;
   let polys=fallbackPolys(320,240),faceGeom={};faceOk=false;
   if(landmarker&&video.readyState>=2){
     try{const res=landmarker.detectForVideo(video,performance.now());
-      if(res.faceLandmarks&&res.faceLandmarks[0]){const lm=res.faceLandmarks[0];
+      if(res.faceLandmarks&&res.faceLandmarks[0]){let lm=res.faceLandmarks[0];
+        // v2.1 ROI tracking stability: EMA-smooth landmarks, reject jumps
+        if(smoothLm){const jump=Math.hypot(lm[1].x-smoothLm[1].x,lm[1].y-smoothLm[1].y);
+          if(jump<0.08)lm=lm.map((q,i)=>({x:smoothLm[i].x*0.55+q.x*0.45,y:smoothLm[i].y*0.55+q.y*0.45}));}
+        smoothLm=lm;
         polys=[polyPts(lm,FOREHEAD,320,240),polyPts(lm,LCHEEK,320,240),polyPts(lm,RCHEEK,320,240)];faceOk=true;
         const xs=lm.map(p=>p.x),ys=lm.map(p=>p.y);
         const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
@@ -369,7 +391,9 @@ function loopFrame(){
   motionPeak=Math.max(motionPeak,motion);
   drawOverlay(polys);
   const rgb=(video.readyState>=2&&(!landmarker||faceOk))?sampleROI(polys):null;
-  if(rgb){samples.push({t:elapsed,...rgb});lastSampleAt=now;
+  if(rgb){samples.push({t:elapsed,r:rgb.r,g:rgb.g,b:rgb.b,motion});lastSampleAt=now;
+    (rgb.rois||[]).forEach((rr,i)=>{if(rr)roiSamples[i].push({t:elapsed,...rr,motion})});
+    if(rgb.roiSkin)roiSkin=rgb.roiSkin;
     if(lastFrameMetrics)capFrames.push({...lastFrameMetrics,...faceGeom});}
   setQ('qFace',faceOk?'good':'bad');
   $('vFace').textContent=landmarker?(faceOk?'Forehead + cheeks tracked':'No face found — centre your face'):'Fallback face box';
@@ -378,14 +402,19 @@ function loopFrame(){
   setQ('qMotion',motion<0.6?'good':motion<1.5?'warn':'bad');
   $('vMotion').textContent=motion<0.6?'Still':motion<1.5?'Small movement':'Too much movement';
   if(samples.length>240&&Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
-    show(estimate(samples.slice(-30*35),30,captureMetrics()),elapsed);}
+    show(currentEstimate(),elapsed);guidanceTick();}
   else if(Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
     if(samples.length>30){const gs=samples.slice(-300).map(s=>s.g),m=gs.reduce((a,b)=>a+b,0)/gs.length;
       drawGraph(gs.map(v=>v-m));}
     $('verdict').textContent=faceOk||!landmarker
       ?'Collecting pulse signal… '+Math.floor(elapsed)+'s ('+samples.length+' samples). First estimate at ~8s.'
       :'No face found yet — centre your face in the frame, face the light.';}
-  if(elapsed>=30){stop(true,true);return}
+  if(elapsed>=targetDur){
+    const e=currentEstimate();
+    if(e.quality==='none'&&!extended){extended=true;targetDur+=15;
+      $('status').textContent='No repeatable pulse yet — auto-extending 15s. Fix the guidance point and stay still.';
+      speak('Extending fifteen seconds. Stay still and face the light.');return}
+    stop(true,true);return}
 }
 function clearPhoto(){
   $('why').style.display='none';$('whyList').replaceChildren();
@@ -423,7 +452,7 @@ function startWatchdog(){
   watchdog=setInterval(()=>{
     if(!running){clearInterval(watchdog);return}
     const now=performance.now()/1000,elapsed=now-startT;
-    $('progress').style.width=Math.min(100,elapsed/30*100)+'%';
+    $('progress').style.width=Math.min(100,elapsed/targetDur*100)+'%';
     if(elapsed<3||now-lastSampleAt<3)return;
     // 3s with no samples: say exactly why and recover automatically.
     if(video.readyState<2){
@@ -446,16 +475,16 @@ async function start(){
   try{stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'},audio:false});}
   catch(e){$('status').textContent='Camera blocked. Allow camera permission, or try the demo signal.';$('start').disabled=false;return}
   video.srcObject=stream;await video.play();
-  samples=[];motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();loopErrors=0;fallbackWarned=false;loop._last=-1;
+  samples=[];roiSamples=[[],[],[]];smoothLm=null;extended=false;targetDur=baseDur;motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();loopErrors=0;fallbackWarned=false;loop._last=-1;
   running=true;startT=performance.now()/1000;lastSampleAt=startT;
-  $('stop').disabled=false;$('status').textContent='Measuring — stay still, look at the camera…';
+  $('stop').disabled=false;$('status').textContent='Measuring '+targetDur+'s — stay still, look at the camera…';speak('Measuring. Stay still and look at the camera.');
   $('verdict').textContent='Collecting pulse signal…';
   startWatchdog();loop();
 }
 function stop(done,completed=false){
   running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);clearInterval(watchdog);
   let e=null;
-  if(samples.length>240){e=estimate(samples,30,captureMetrics());show(e,30);}
+  if(samples.length>240){e=currentEstimate();show(e,targetDur);}
   if(completed){capturePhoto(e);showCountdown(null);renderResults(e);} // photo BEFORE tracks stop
   if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
   $('start').disabled=false;$('stop').disabled=true;
@@ -472,7 +501,7 @@ $('demo').onclick=()=>{ // synthetic signal through the same pipeline, for testi
   // ?demo=low replays a screenshot-class trace: 77 BPM, heavy noise, backlight.
   const lowDemo=new URLSearchParams(location.search).get('demo')==='low';
   lastMode=lowDemo?'demo-low':'demo';clearPhoto();resultSaved=false;showCountdown(0);
-  stop(false);samples=[];bpmHist=[];bestSoFar=null;resetCapture();let i=0;const bpm=lowDemo?77:72;let ds=lowDemo?7*99991:42;
+  stop(false);samples=[];roiSamples=[[],[],[]];extended=false;targetDur=baseDur;bpmHist=[];bestSoFar=null;resetCapture();let i=0;const bpm=lowDemo?77:72;let ds=lowDemo?7*99991:42;
   const drnd=lowDemo?()=>{ds|=0;ds=ds+0x6D2B79F5|0;let t=Math.imul(ds^ds>>>15,1|ds);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296-.5}
     :()=>{ds=(ds*1103515245+12345)%2147483648;return ds/2147483648-0.5};
   let demoPhase=0;
@@ -486,7 +515,7 @@ $('demo').onclick=()=>{ // synthetic signal through the same pipeline, for testi
       samples.push({t,r:(180-1.2*p+burst)*br+1.5*drnd(),g:(130-2.2*p+1.4*burst)*br+1.5*drnd(),b:(105-0.7*p+1.1*burst)*br+1.5*drnd()});}
     i++}
     const el=i/30;if(samples.length>240)show(estimate(samples,30,captureMetrics()),el);
-    if(el>=30){const e=estimate(samples,30,captureMetrics());show(e,30);capturePhoto(e);showCountdown(null);renderResults(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
+    if(el>=targetDur){const e=estimate(samples,30,captureMetrics());show(e,targetDur);capturePhoto(e);showCountdown(null);renderResults(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
   },100);
 };
 
@@ -502,12 +531,12 @@ function showCountdown(elapsed){
   const ring=$('countRing');
   if(elapsed==null){ring.style.display='none';return}
   ring.style.display='flex';
-  ring.style.setProperty('--p',Math.min(100,elapsed/30*100));
-  $('countNum').textContent=Math.max(0,Math.ceil(30-elapsed));
+  ring.style.setProperty('--p',Math.min(100,elapsed/targetDur*100));
+  $('countNum').textContent=Math.max(0,Math.ceil(targetDur-elapsed));
 }
 const _show=show;
 show=function(e,elapsed){
-  _show(e,elapsed);showConditions(e.conditions);showCountdown(elapsed>=30?null:elapsed);
+  _show(e,elapsed);showConditions(e.conditions);showCountdown(elapsed>=targetDur?null:elapsed);
   $('liveBreath').textContent=e.breathing.ratePerMin!=null?e.breathing.ratePerMin:'—';
   $('liveHrv').textContent=e.hrv.rmssdMs!=null?e.hrv.rmssdMs:'—';
   $('liveQual').textContent=e.quality==='good'?'Good':e.quality==='provisional'?'Low ~':'—';
@@ -563,6 +592,12 @@ function renderHistory(){
   list.innerHTML=h.length?h.slice(0,8).map(r=>
     `<div class="q"><span>${new Date(r.at).toLocaleString()}</span><b>${r.quality==='provisional'?'~':''}${r.bpm} BPM · ${r.breathing??'—'}/min · RMSSD ${r.rmssd??'—'}ms</b></div>`).join('')
     :'No saved scans yet.';
+  const ins=$('histInsights');
+  if(h.length>=2){const bpms=h.map(r=>r.bpm).filter(v=>v!=null);
+    const avg=Math.round(bpms.reduce((a,b)=>a+b,0)/bpms.length);
+    const best=[...h].sort((a,b)=>(b.conditions||0)-(a.conditions||0))[0];
+    ins.textContent=`Insights: average ${avg} BPM over ${bpms.length} scans · latest ${h[0].bpm} BPM · best-conditions scan ${best.bpm} BPM (${best.conditions}/100). Compare like-with-like: same time, rested, good light.`;
+  }else ins.textContent='Insights appear after 2+ scans: average, latest vs best-conditions.';
   const c=$('trend'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
   const pts=[...h].reverse().filter(r=>r.bpm!=null);
   if(pts.length<2){x.fillStyle='#687066';x.font='15px system-ui';x.fillText('Complete 2+ scans to see your trend.',18,40);return}
@@ -603,6 +638,23 @@ $('dlCard').onclick=()=>{
     const img=new Image();img.onload=()=>{x.drawImage(img,64,200,952,620);drawMetrics(1010)};
     img.onerror=()=>drawMetrics(420);img.src=photo.src;
   }else drawMetrics(420);
+};
+function speak(text){ if(!$('voiceGuide').checked||!window.speechSynthesis)return;
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=1.05;speechSynthesis.speak(u); }
+function guidanceTick(){
+  const g=guidanceFor({...captureMetrics(),motion});
+  $('guidance').textContent='Guidance: '+g;
+  if(g!==lastGuidance){lastGuidance=g;if(running)speak(g);}
+}
+$('mode30').onclick=()=>{baseDur=30;targetDur=30;$('mode30').className='mint';$('mode60').className='secondary';
+  $('status').textContent='Quick 30s scan selected.';};
+$('mode60').onclick=()=>{baseDur=60;targetDur=60;$('mode60').className='mint';$('mode30').className='secondary';
+  $('status').textContent='Accuracy 60s scan selected — longer window, steadier HRV/breathing.';};
+$('calBtn').onclick=()=>{
+  const manual=Number($('manualBpm').value),out=$('calOut');
+  if(!lastResult||lastResult.bpm==null){out.textContent='Complete a scan first.';return}
+  const c=compareManual(lastResult.bpm,manual);
+  out.textContent=c?`PulseScan ${lastResult.bpm} vs manual ${manual}: diff ${c.diff>0?'+':''}${c.diff} BPM (${c.pct}%). ${c.verdict}. Reading is not auto-adjusted.`:'Enter a valid manual BPM.';
 };
 renderHistory();
 // live conditions before/during scan from latest frame metrics
