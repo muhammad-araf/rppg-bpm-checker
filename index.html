@@ -56,7 +56,7 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-se
 .steps span{font-family:ui-monospace,monospace;font-size:11.5px;border:1px solid var(--line);border-radius:99px;padding:6px 10px;background:#fff}
 .steps b{color:var(--coral)}
 </style></head><body>
-<header><div><h1>Webcam Pulse <span>·</span> rPPG BPM</h1><p>Camera colour changes → pulse signal → beats per minute. Video never leaves this device.</p></div><div class="badge">POS + CHROM · 30s · on-device</div></header>
+<header><div><h1>Webcam Pulse <span>·</span> rPPG BPM</h1><p>Camera colour changes → pulse signal → beats per minute. Video never leaves this device.</p></div><div class="badge">POS + CHROM · 30s · on-device · <span id="version">v1.1</span></div></header>
 <main>
 <section class="card">
  <div class="stage" id="stage"><video id="video" playsinline muted></video><img id="photo" alt="Your captured photo at the end of the measurement"><canvas id="overlay"></canvas><div id="resultBadge"><b id="badgeBpm">--</b><span id="badgeLabel">BPM · complete</span></div></div>
@@ -93,12 +93,13 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-se
  <p class="small"><b>Not a medical device.</b> General wellness only — not for diagnosis or treatment. Consult a healthcare professional for health concerns.</p>
 </section></main>
 <script type="module">
-import { estimate } from './dist/rppg.js';
+import { estimate } from './dist/rppg.js?v=20261221b';
 const $=id=>document.getElementById(id);
 const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
 const wctx=work.getContext('2d',{willReadFrequently:true});
 let stream=null, running=false, landmarker=null, samples=[], startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
+let watchdog=0, lastSampleAt=0, loopErrors=0, fallbackWarned=false;
 // Capture-quality evidence for the "Why confidence is low" panel.
 let capFrames=[], faceFrames=0, totalFrames=0, frameTimes=[], motionPeak=0, lastFrameMetrics=null;
 function resetCapture(){capFrames=[];faceFrames=0;totalFrames=0;frameTimes=[];motionPeak=0;lastFrameMetrics=null}
@@ -131,14 +132,18 @@ const FOREHEAD=[107,66,69,109,10,338,299,296,336,9];
 const LCHEEK=[118,119,100,126,209,49,129,203,205,50];
 const RCHEEK=[347,348,329,355,429,279,358,423,425,280];
 async function loadLandmarker(){
+  // Never let a slow CDN stall measuring: 8s cap, then fallback face box.
+  const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('face tracker load timeout')),8000));
   try{
-    const vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
-    const files=await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    landmarker=await vision.FaceLandmarker.createFromOptions(files,{
-      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:'GPU'},
-      runningMode:'VIDEO',numFaces:1});
+    landmarker=await Promise.race([timeout,(async()=>{
+      const vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const files=await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      return vision.FaceLandmarker.createFromOptions(files,{
+        baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:'GPU'},
+        runningMode:'VIDEO',numFaces:1});
+    })()]);
     $('vFace').textContent='MediaPipe landmarks';
-  }catch(e){ landmarker=null; $('vFace').textContent='Fallback face box (CDN unavailable)'; }
+  }catch(e){ landmarker=null; $('vFace').textContent='Fallback face box (tracker unavailable)'; }
 }
 function polyPts(lm,idx,W,H){return idx.map(i=>({x:lm[i].x*W,y:lm[i].y*H}))}
 function fallbackPolys(W,H){
@@ -150,7 +155,7 @@ function inPoly(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){
 function sampleROI(polys){
   wctx.drawImage(video,0,0,320,240);
   const img=wctx.getImageData(0,0,320,240).data;
-  let R=0,G=0,B=0,n=0,total=0,FR=0,FG=0,FB=0,fn=0,bright=0,clipped=0,dark=0;
+  let R=0,G=0,B=0,n=0,total=0,FR=0,FG=0,FB=0,fn=0,AR=0,AG=0,AB=0,bright=0,clipped=0,dark=0;
   const roiSkin=[],roiBright=[];
   polys.forEach((p,pi)=>{
     const xs=p.map(q=>q.x),ys=p.map(q=>q.y);
@@ -160,7 +165,7 @@ function sampleROI(polys){
     for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
       if(!inPoly(x,y,p))continue; total++;rt++;
       const i=(y*320+x)*4,r=img[i],g=img[i+1],b=img[i+2];
-      const lum=0.2126*r+0.7152*g+0.0722*b;bright+=lum;rb+=lum;
+      const lum=0.2126*r+0.7152*g+0.0722*b;bright+=lum;rb+=lum;AR+=r;AG+=g;AB+=b;
       if(r>=252||g>=252||b>=252)clipped++;
       if(lum<=18)dark++;
       if(r>=252||g>=252||b>=252||r<=8||g<=8)continue;                 // saturated / too dark
@@ -190,7 +195,10 @@ function sampleROI(polys){
   // Skin filter must never starve the pipeline (tone/lighting dependent):
   // if too few pixels pass, fall back to all usable ROI pixels this frame.
   if(n>40)return{r:R/n,g:G/n,b:B/n};
-  return fn>40?{r:FR/fn,g:FG/fn,b:FB/fn}:null;
+  if(fn>40)return{r:FR/fn,g:FG/fn,b:FB/fn};
+  // Last resort: all ROI pixels, so sampling never silently starves while
+  // frames arrive (confidence/diagnostics will flag the poor quality).
+  return total>40?{r:AR/total,g:AG/total,b:AB/total}:null;
 }
 function drawOverlay(polys){
   overlay.width=video.videoWidth||640;overlay.height=video.videoHeight||480;
@@ -242,9 +250,24 @@ function show(e,elapsed){
 }
 async function loop(){
   if(!running)return;
+  try{ loopFrame(); }
+  catch(err){
+    // Never stall silently: name the exact error, drop to fallback face box
+    // and keep measuring. Only give up if even the fallback keeps failing.
+    loopErrors++;console.error('rPPG loop error',err);
+    if(landmarker){landmarker=null;$('vFace').textContent='Fallback face box (tracker error)';}
+    if(!fallbackWarned){fallbackWarned=true;
+      $('status').textContent='Face tracker hit an error ('+(err&&err.message?err.message:err)+') — switched to fallback face box, measuring continues. Keep your face centred.';}
+    if(loopErrors>90){$('status').textContent='Measuring stopped: repeated error — '+(err&&err.message?err.message:err)+'. Reload the page and try again.';stop(true);return}
+  }
+  if(running)raf=requestAnimationFrame(loop);
+}
+function loopFrame(){
   const now=performance.now()/1000;
-  frameTimes.push(now-startT);totalFrames++;
-  let polys=fallbackPolys(320,240);faceOk=false,faceGeom={};
+  const elapsed=now-startT;
+  $('progress').style.width=Math.min(100,elapsed/30*100)+'%';
+  frameTimes.push(elapsed);totalFrames++;
+  let polys=fallbackPolys(320,240),faceGeom={};faceOk=false;
   if(landmarker&&video.readyState>=2){
     try{const res=landmarker.detectForVideo(video,performance.now());
       if(res.faceLandmarks&&res.faceLandmarks[0]){const lm=res.faceLandmarks[0];
@@ -262,18 +285,23 @@ async function loop(){
   motionPeak=Math.max(motionPeak,motion);
   drawOverlay(polys);
   const rgb=(video.readyState>=2&&(!landmarker||faceOk))?sampleROI(polys):null;
-  if(rgb){samples.push({t:now-startT,...rgb});
+  if(rgb){samples.push({t:elapsed,...rgb});lastSampleAt=now;
     if(lastFrameMetrics)capFrames.push({...lastFrameMetrics,...faceGeom});}
-  const elapsed=now-startT;
-  setQ('qFace',faceOk?'good':'bad'); if(landmarker)$('vFace').textContent=faceOk?'Forehead + cheeks tracked':'No face found';
+  setQ('qFace',faceOk?'good':'bad');
+  $('vFace').textContent=landmarker?(faceOk?'Forehead + cheeks tracked':'No face found — centre your face'):'Fallback face box';
   setQ('qLight',skinFrac>0.45?'good':skinFrac>0.25?'warn':'bad');
   $('vLight').textContent=Math.round(skinFrac*100)+'% skin pixels';
   setQ('qMotion',motion<0.6?'good':motion<1.5?'warn':'bad');
   $('vMotion').textContent=motion<0.6?'Still':motion<1.5?'Small movement':'Too much movement';
   if(samples.length>240&&Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
     show(estimate(samples.slice(-30*35),30,captureMetrics()),elapsed);}
+  else if(Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
+    if(samples.length>30){const gs=samples.slice(-300).map(s=>s.g),m=gs.reduce((a,b)=>a+b,0)/gs.length;
+      drawGraph(gs.map(v=>v-m));}
+    $('verdict').textContent=faceOk||!landmarker
+      ?'Collecting pulse signal… '+Math.floor(elapsed)+'s ('+samples.length+' samples). First estimate at ~8s.'
+      :'No face found yet — centre your face in the frame, face the light.';}
   if(elapsed>=30){stop(true,true);return}
-  raf=requestAnimationFrame(loop);
 }
 function clearPhoto(){
   $('why').style.display='none';$('whyList').replaceChildren();
@@ -306,6 +334,27 @@ function capturePhoto(e){
   badge.style.display='block';$('retake').style.display='inline-block';
   $('stage').classList.add('done');
 }
+function startWatchdog(){
+  clearInterval(watchdog);
+  watchdog=setInterval(()=>{
+    if(!running){clearInterval(watchdog);return}
+    const now=performance.now()/1000,elapsed=now-startT;
+    $('progress').style.width=Math.min(100,elapsed/30*100)+'%';
+    if(elapsed<3||now-lastSampleAt<3)return;
+    // 3s with no samples: say exactly why and recover automatically.
+    if(video.readyState<2){
+      $('status').textContent='Camera frames not arriving yet (video readyState '+video.readyState+') — restarting playback…';
+      video.play().catch(e=>{$('status').textContent='Camera playback failed: '+e.message+'. Check camera permission, then press Start again.';});
+    }else if(landmarker&&!faceOk){
+      landmarker=null;
+      $('status').textContent='Face tracker found no face for 3s — switched to fallback face box. Keep your face centred, filling about half the frame.';
+      $('vFace').textContent='Fallback face box';
+    }else{
+      $('status').textContent='No usable skin pixels for 3s — brighter light on your face (not behind you), move closer, stay still.';
+    }
+    lastSampleAt=now; // re-check in another 3s, not every tick
+  },1000);
+}
 async function start(){
   lastMode='camera';clearPhoto();
   $('start').disabled=true;$('status').textContent='Loading face tracker…';
@@ -313,12 +362,14 @@ async function start(){
   try{stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'},audio:false});}
   catch(e){$('status').textContent='Camera blocked. Allow camera permission, or try the demo signal.';$('start').disabled=false;return}
   video.srcObject=stream;await video.play();
-  samples=[];motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();running=true;startT=performance.now()/1000;
+  samples=[];motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();loopErrors=0;fallbackWarned=false;loop._last=-1;
+  running=true;startT=performance.now()/1000;lastSampleAt=startT;
   $('stop').disabled=false;$('status').textContent='Measuring — stay still, look at the camera…';
-  loop();
+  $('verdict').textContent='Collecting pulse signal…';
+  startWatchdog();loop();
 }
 function stop(done,completed=false){
-  running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);
+  running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);clearInterval(watchdog);
   let e=null;
   if(samples.length>240){e=estimate(samples,30,captureMetrics());show(e,30);}
   if(completed)capturePhoto(e); // click the photo BEFORE the camera tracks stop
