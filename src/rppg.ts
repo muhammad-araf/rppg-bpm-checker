@@ -1,6 +1,20 @@
 // rPPG core: POS (Wang 2017) primary + CHROM (de Haan & Jeanne 2013) cross-check.
 // Pure functions, shared by browser app and Node synthetic tests.
 export interface RGB { r: number; g: number; b: number; t: number }
+// Optional camera/capture quality metrics collected by the UI while measuring.
+// All fractions are 0..1; brightness values are 0..255. Used only to explain
+// *why* confidence is low and what to change next time — never to invent a BPM.
+export interface CaptureMetrics {
+  faceLostFraction?: number; faceWidthFraction?: number; faceCenterOffset?: number;
+  motion?: number; skinFraction?: number; foreheadSkinFraction?: number;
+  cheekSkinFraction?: number; faceBrightness?: number; backgroundBrightness?: number;
+  clippedFraction?: number; darkFraction?: number; cheekBrightnessDiff?: number;
+  fps?: number; droppedFrameFraction?: number;
+}
+export interface Diagnostic {
+  code: string; severity: number; // higher = fix this first
+  title: string; evidence: string; fix: string;
+}
 export interface Estimate {
   bpm: number | null; posBpm: number; chromBpm: number; snrDb: number;
   peakRatio: number; agreement: number; confidence: number; accepted: boolean;
@@ -8,6 +22,8 @@ export interface Estimate {
   // low-confidence label instead of a blank; 'none' = no pulse evidence at all.
   quality: 'good' | 'provisional' | 'none';
   windowSec: number; support: number; // cleanest window used + windows agreeing
+  totalWindows: number; supportRatio: number; chromSupport: number; fullSnrDb: number;
+  diagnostics: Diagnostic[]; // ranked reasons confidence is low + next-time fixes
   reason: string; signal: number[]; spectrum: { bpm: number; power: number }[];
 }
 const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length);
@@ -124,7 +140,94 @@ function candidate(s: RGB[], fs: number): Candidate {
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : 0; };
 
-export function estimate(samplesIn: RGB[], fs = 30): Estimate {
+interface SignalFacts {
+  snrDb: number; fullSnrDb: number; peakRatio: number; agreement: number;
+  posBpm: number; chromBpm: number; support: number; totalWindows: number;
+  supportRatio: number; chromSupport: number; dur: number;
+}
+// Ranked, evidence-based reasons confidence is low. Every item names the
+// measured value that triggered it and the exact change to make next time,
+// so the user can fix the setup instead of guessing. Capture-based causes
+// (backlight, face size, motion, fps...) only appear when the UI measured them.
+export function diagnose(f: SignalFacts, cap: CaptureMetrics = {}): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const add = (code: string, severity: number, title: string, evidence: string, fix: string) =>
+    out.push({ code, severity, title, evidence, fix });
+  if (cap.backgroundBrightness != null && cap.faceBrightness != null
+      && cap.backgroundBrightness > cap.faceBrightness * 1.35
+      && cap.backgroundBrightness - cap.faceBrightness > 25)
+    add('backlight', 95, 'Light is behind you (backlight)',
+      `Background brightness ${Math.round(cap.backgroundBrightness)} vs face ${Math.round(cap.faceBrightness)} — the camera exposes for the bright background and your face goes dark.`,
+      'Next time: face the window/light, never sit with it behind you. Put a lamp in front of your face.');
+  if (cap.faceBrightness != null && cap.faceBrightness < 70)
+    add('underexposed', 90, 'Face is too dark',
+      `Face brightness averaged ${Math.round(cap.faceBrightness)}/255; the pulse colour change is smaller than camera noise at this level.`,
+      'Next time: brighter room or a lamp facing you, about an arm\'s length away. Avoid dim/yellow-only light.');
+  if ((cap.faceBrightness != null && cap.faceBrightness > 215) || (cap.clippedFraction ?? 0) > 0.08)
+    add('overexposed', 85, 'Face is overexposed / blown out',
+      `${Math.round((cap.clippedFraction ?? 0) * 100)}% of skin pixels were clipped to white, where colour changes disappear.`,
+      'Next time: move away from direct sun/spotlight, use soft diffuse light, and let the camera exposure settle before starting.');
+  if ((cap.motion ?? 0) > 0.6)
+    add('motion', cap.motion! > 1.5 ? 92 : 70, 'Too much movement',
+      `Head movement score ${cap.motion!.toFixed(1)} (${cap.motion! > 1.5 ? 'large' : 'small but steady'} movement during the 30 s). Movement creates colour changes bigger than the pulse.`,
+      'Next time: rest your chin/elbows, look at one point, do not talk, nod or sway for the full 30 seconds.');
+  if ((cap.faceLostFraction ?? 0) > 0.1)
+    add('face-lost', 88, 'Face was lost part of the time',
+      `Face tracking failed for ${Math.round(cap.faceLostFraction! * 100)}% of the measurement.`,
+      'Next time: keep your whole face in frame, facing the camera straight on, for the full 30 seconds.');
+  if (cap.faceWidthFraction != null && cap.faceWidthFraction < 0.28)
+    add('face-small', 80, 'Face is too small in the frame',
+      `Face width was about ${Math.round(cap.faceWidthFraction * 100)}% of the frame; fewer skin pixels means a weaker signal.`,
+      'Next time: move closer so your face fills about half the frame width.');
+  if (cap.faceWidthFraction != null && cap.faceWidthFraction > 0.78)
+    add('face-large', 55, 'Face is too close',
+      `Face width was about ${Math.round(cap.faceWidthFraction * 100)}% of the frame; forehead/cheeks may be cut off.`,
+      'Next time: move back a little so forehead and both cheeks are fully visible.');
+  if ((cap.faceCenterOffset ?? 0) > 0.18)
+    add('off-center', 60, 'Face is off-centre',
+      `Face centre was offset by ${Math.round(cap.faceCenterOffset! * 100)}% of the frame.`,
+      'Next time: centre your face in the frame before starting.');
+  if ((cap.cheekBrightnessDiff ?? 0) > 25)
+    add('uneven-light', 72, 'Light is uneven across your face',
+      `Left/right cheek brightness differed by ${Math.round(cap.cheekBrightnessDiff!)} levels — one side is lit much more than the other.`,
+      'Next time: put the light in front of you, not to one side, so both cheeks are lit evenly.');
+  if (cap.skinFraction != null && cap.skinFraction < 0.45)
+    add('skin-pixels', cap.skinFraction < 0.25 ? 82 : 62, 'Few usable skin pixels',
+      `Only ${Math.round(cap.skinFraction * 100)}% of the forehead/cheek area passed the skin filter.`,
+      'Next time: brighter even light, face closer and centred, and clear hair/makeup glare from forehead and cheeks.');
+  if (cap.foreheadSkinFraction != null && cap.cheekSkinFraction != null
+      && cap.cheekSkinFraction - cap.foreheadSkinFraction > 0.25)
+    add('forehead-covered', 68, 'Forehead area looks covered or shiny',
+      `Forehead skin pixels ${Math.round(cap.foreheadSkinFraction * 100)}% vs cheeks ${Math.round(cap.cheekSkinFraction * 100)}% — hair, glare or glasses reflection may be covering it (measured, not certain).`,
+      'Next time: push hair off your forehead and tilt glasses/screen to remove glare.');
+  if ((cap.fps != null && cap.fps < 20) || (cap.droppedFrameFraction ?? 0) > 0.15)
+    add('fps', 66, 'Camera frame rate dropped',
+      `Effective frame rate ${cap.fps != null ? cap.fps.toFixed(0) : '?'} fps${cap.droppedFrameFraction != null ? `, ${Math.round(cap.droppedFrameFraction * 100)}% frames dropped/irregular` : ''}.`,
+      'Next time: close heavy apps/tabs, plug in power, and use the front camera at 720p/30 if the device struggles.');
+  if (f.agreement > 6)
+    add('algorithm-disagreement', f.agreement > 10 ? 78 : 58, 'The two pulse checks disagree',
+      `POS found ${f.posBpm.toFixed(0)} BPM but CHROM found ${f.chromBpm.toFixed(0)} BPM (${f.agreement.toFixed(0)} BPM apart) — usually motion or changing light.`,
+      'Next time: stay completely still and keep the light steady; do not let shadows move across your face.');
+  if (f.snrDb < 2)
+    add('low-snr', f.snrDb < -2 ? 84 : 64, 'Pulse peak is buried in noise (low SNR)',
+      `Signal-to-noise was ${f.snrDb.toFixed(1)} dB in the best window${f.fullSnrDb <= -2.5 ? ` and ${f.fullSnrDb.toFixed(1)} dB over the full 30 s` : ''}. The heartbeat colour change is tiny, so noise easily hides it.`,
+      'Next time: brighter diffuse light on your face, face closer (half the frame), and stay still — all three together raise SNR most.');
+  if (f.peakRatio < 10)
+    add('weak-peak', 52, 'Pulse peak is not prominent',
+      `Peak prominence was ${f.peakRatio.toFixed(1)}x the background spectrum.`,
+      'Next time: even front light and stillness make the true peak stand out from noise peaks.');
+  if (f.supportRatio < 0.5)
+    add('not-repeatable', 74, 'Peak did not repeat across the measurement',
+      `Only ${f.support} of ${f.totalWindows} windows agreed on the same BPM; a real pulse repeats, noise wanders.`,
+      'Next time: keep the same position and light for the whole 30 seconds — quality must last, not just start well.');
+  if (f.dur < 20)
+    add('short', 50, 'Measurement was short',
+      `Only ${f.dur.toFixed(0)} s of usable face signal.`,
+      'Next time: complete the full 30 seconds without stopping.');
+  return out.sort((a, b) => b.severity - a.severity);
+}
+
+export function estimate(samplesIn: RGB[], fs = 30, capture: CaptureMetrics = {}): Estimate {
   const s = resample(samplesIn, fs);
   const dur = s.length / fs;
   // Multi-window: full trace plus overlapping sub-windows. One motion burst or
@@ -164,27 +267,43 @@ export function estimate(samplesIn: RGB[], fs = 30): Estimate {
   // the BPM but may not manufacture evidence that a pulse exists.
   const full = cands.reduce((a, c) => c.dur > a.dur ? c : a, cands[0]);
   const nearFull = Math.min(Math.abs(bpmRaw - full.posBpm), Math.abs(bpmRaw - full.chromBpm)) <= 10;
+  const supportRatio = cands.length ? support / cands.length : 0;
   const good = dur >= 10 && best.snrDb > -2 && best.agreement <= 8 && confidence >= 50
     && support >= 2 && full.snrDb > -2.5;
+  // Strong repeatability rescue: POS and CHROM agree closely AND almost every
+  // window independently lands on the same BPM (screenshot case: 77/77 BPM,
+  // 20 windows agreeing, SNR -0.5 dB). That is a real pulse buried in noise,
+  // not pure noise — noise peaks wander and rarely repeat in >=70% of windows
+  // with both algorithms agreeing. Show it as provisional ~ instead of blank.
+  const strongRepeatable = dur >= 20 && best.agreement <= 3 && support >= 16
+    && supportRatio >= 0.7 && chromSupport >= 12 && nearFull
+    && best.snrDb >= -8 && full.snrDb >= -10 && best.peakRatio >= 5;
   // Provisional: a repeatable peak exists (graph shows a pulse) but quality is
   // not high enough to trust fully. Show the number, labelled low confidence,
-  // instead of '--'. Pure noise fails the full-window SNR gate, so it stays blank.
-  const provisional = !good && dur >= 10 && full.snrDb > (dur >= 20 ? -3.5 : -2) && nearFull
-    && (support >= 3 || (support >= 2 && chromSupport >= 1) || best.agreement <= 10);
+  // instead of '--'. Pure noise fails these gates, so it stays blank.
+  const provisional = !good && dur >= 10 && nearFull && (strongRepeatable
+    || (full.snrDb > (dur >= 20 ? -3.5 : -2)
+      && (support >= 3 || (support >= 2 && chromSupport >= 1) || best.agreement <= 10)));
   if (provisional) confidence = Math.min(confidence, 49);
   if (!good && !provisional) confidence = Math.min(confidence, 40);
   const quality = good ? 'good' : provisional ? 'provisional' : 'none';
-  const why = best.agreement > 10 ? 'motion/light artifact disagrees with pulse check'
-    : best.snrDb <= -2 ? 'weak pulse peak' : support < 3 ? 'peak not repeatable yet' : 'signal noisy';
+  const diagnostics = diagnose({
+    snrDb: best.snrDb, fullSnrDb: full.snrDb, peakRatio: best.peakRatio,
+    agreement: best.agreement, posBpm: best.posBpm, chromBpm: best.chromBpm,
+    support, totalWindows: cands.length, supportRatio, chromSupport, dur,
+  }, capture);
+  const top = diagnostics[0];
   return {
     bpm: quality === 'none' ? null : Math.round(bpmRaw),
     posBpm: best.posBpm, chromBpm: best.chromBpm,
     snrDb: best.snrDb, peakRatio: best.peakRatio, agreement: best.agreement,
     confidence, accepted: good, quality, windowSec: Math.round(best.dur), support,
+    totalWindows: cands.length, supportRatio, chromSupport, fullSnrDb: full.snrDb,
+    diagnostics,
     reason: good ? `Good signal (${Math.round(best.dur)}s window, ${support} windows agree)`
-      : provisional ? `Low confidence — ${why}. Stay still in brighter light for a trusted reading`
+      : provisional ? `Low confidence${top ? ` — main reason: ${top.title.toLowerCase()}` : ''}. See "Why confidence is low" below`
       : dur < 8 ? 'Keep measuring (need 8s+ of face)'
-      : `No repeatable pulse peak yet (${why}) — brighter diffuse light, face the camera, stay still`,
+      : `No repeatable pulse peak yet${top ? ` — main reason: ${top.title.toLowerCase()}` : ''}. See "Why confidence is low" below`,
     signal: best.signal, spectrum: best.spectrum,
   };
 }

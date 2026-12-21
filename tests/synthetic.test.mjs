@@ -42,6 +42,43 @@ for(const [name,opts] of [['motion burst 6s',{burst:6}],['motion burst strong',{
   console.log(`${name}: shown ${shown}/10 within5 ${within}/10 ${ok?'PASS':'FAIL'}`);
   if(!ok)fail++;
 }
+// --- Regression: screenshot case — POS/CHROM agree 77/77, 20 windows agree,
+// low SNR, but it showed NO READING. Strong repeatability must show ~77
+// provisional, with ranked "why confidence is low" diagnostics.
+{
+  // Exact screenshot-class trace: true 77 BPM, heavy noise + slow room-light
+  // drift. Before the fix: POS/CHROM agreed, 20 windows agreed, NO READING.
+  const rnd=rng(7*99991),trace=[];let phase=0;
+  for(let i=0;i<900;i++){const t=i/30;phase+=2*Math.PI*77/60/30;
+    const p=Math.sin(phase)+.3*Math.sin(2*phase+.6);
+    const illum=1+.04*Math.sin(2*Math.PI*.08*t)+0*rnd();
+    trace.push({t,r:(165-1.2*.3*p)*illum+5*rnd(),g:(120-2.2*.3*p)*illum+5*rnd(),
+      b:(95-.7*.3*p)*illum+5*rnd()});}
+  const e=estimate(trace,30,{faceBrightness:95,backgroundBrightness:185,faceWidthFraction:.24,
+    faceCenterOffset:.05,motion:.2,skinFraction:1,foreheadSkinFraction:.95,cheekSkinFraction:.98,
+    clippedFraction:0,cheekBrightnessDiff:8,fps:30,droppedFrameFraction:0,faceLostFraction:0});
+  const ok=e.bpm!=null&&Math.abs(e.bpm-77)<=3&&e.quality==='provisional'&&e.confidence<=49
+    &&e.support>=16&&Math.abs(e.posBpm-e.chromBpm)<=3;
+  console.log(`screenshot-like 77: est=${e.bpm} quality=${e.quality} POS=${e.posBpm.toFixed(1)} CHROM=${e.chromBpm.toFixed(1)} SNR=${e.snrDb.toFixed(1)}dB conf=${e.confidence} support=${e.support}/${e.totalWindows} ${ok?'PASS':'FAIL'}`);
+  if(!ok)fail++;
+  const codes=e.diagnostics.map(d=>d.code);
+  const diagOk=codes[0]==='backlight'&&codes.includes('face-small')&&codes.includes('low-snr')
+    &&e.diagnostics.every(d=>d.title&&d.evidence&&d.fix.includes('Next time'));
+  console.log(`diagnostics ranked: ${codes.join(' > ')} ${diagOk?'PASS':'FAIL'}`);
+  if(!diagOk)fail++;
+}
+// Capture diagnostics: motion + dark + small face must be named with fixes.
+{
+  const e=estimate(realistic({bpm:72,noise:3,amp:.15,seed:3}),30,
+    {faceBrightness:45,backgroundBrightness:60,faceWidthFraction:.2,motion:2.2,
+     skinFraction:.3,foreheadSkinFraction:.2,cheekSkinFraction:.55,fps:14,
+     droppedFrameFraction:.3,faceLostFraction:.2,cheekBrightnessDiff:40,clippedFraction:0});
+  const codes=e.diagnostics.map(d=>d.code);
+  const ok=['motion','underexposed','face-small','fps','face-lost','uneven-light','forehead-covered']
+    .every(c=>codes.includes(c));
+  console.log(`capture diagnostics: ${codes.join(' > ')} ${ok?'PASS':'FAIL'}`);
+  if(!ok)fail++;
+}
 // pure noise: mostly blank (low-confidence false shows must stay rare)
 let noiseShown=0;
 for(let seed=1;seed<=40;seed++){const rnd=rng(seed*104729);

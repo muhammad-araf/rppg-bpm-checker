@@ -43,6 +43,15 @@ button.secondary:hover{background:#eee8da}button:disabled{opacity:.45;cursor:def
 ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-serif;font-size:14.5px}
 #status{font-weight:700;margin:12px 0 4px;font-family:system-ui,sans-serif}
 #verdict{font-size:15px;color:var(--ink);margin:10px 0 0}
+#why{display:none;margin-top:16px;border:1.5px solid var(--coral);border-radius:4px;padding:14px 16px;background:#fff7ef}
+#why h3{margin:0 0 4px;font-size:18px}
+#why .why-sub{margin:0 0 10px}
+#whyList{margin:0;padding:0;list-style:none;counter-reset:why}
+#whyList li{counter-increment:why;padding:10px 0 10px 38px;position:relative;border-top:1px dashed #e3c9b8;font-family:system-ui,sans-serif;font-size:14px;line-height:1.5}
+#whyList li:before{content:counter(why);position:absolute;left:0;top:9px;width:26px;height:26px;border-radius:50%;background:var(--coral);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13px}
+#whyList b{display:block;font-size:15px}
+#whyList .evidence{color:#555a50}
+#whyList .fix{display:block;margin-top:3px;font-weight:700;color:var(--green)}
 .steps{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
 .steps span{font-family:ui-monospace,monospace;font-size:11.5px;border:1px solid var(--line);border-radius:99px;padding:6px 10px;background:#fff}
 .steps b{color:var(--coral)}
@@ -77,6 +86,9 @@ ul{margin:8px 0;padding-left:19px;line-height:1.65;font-family:system-ui,sans-se
  <div class="q"><span>POS / CHROM check</span><b id="vAgree">—</b></div>
  <div class="q"><span>Confidence</span><b id="vConf">—</b></div>
  <div class="q"><span>Best window / agreement</span><b id="vWin">—</b></div>
+ <div id="why" aria-live="polite"><h3>Why confidence is low</h3>
+ <p class="small why-sub">Fix these next time, in this order. Each reason shows what the camera/signal actually measured.</p>
+ <ol id="whyList"></ol></div>
  <p class="small"><b>Honest accuracy:</b> 100% is not possible with any webcam method. Controlled, still, bright light: typically ±1–3 BPM. Normal home use: ±2–5 BPM. Motion or poor light: low-confidence estimate, marked with ~.</p>
  <p class="small"><b>Not a medical device.</b> General wellness only — not for diagnosis or treatment. Consult a healthcare professional for health concerns.</p>
 </section></main>
@@ -87,6 +99,34 @@ const video=$('video'), overlay=$('overlay'), octx=overlay.getContext('2d');
 const work=document.createElement('canvas'); work.width=320; work.height=240;
 const wctx=work.getContext('2d',{willReadFrequently:true});
 let stream=null, running=false, landmarker=null, samples=[], startT=0, lastCenter=null, motion=0, faceOk=false, skinFrac=0, raf=0, demoTimer=0, lastMode='camera';
+// Capture-quality evidence for the "Why confidence is low" panel.
+let capFrames=[], faceFrames=0, totalFrames=0, frameTimes=[], motionPeak=0, lastFrameMetrics=null;
+function resetCapture(){capFrames=[];faceFrames=0;totalFrames=0;frameTimes=[];motionPeak=0;lastFrameMetrics=null}
+const medianOf=a=>{if(!a.length)return undefined;const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)]};
+const meanOf=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:undefined;
+function captureMetrics(){
+  if(lastMode==='demo-low')return{faceWidthFraction:.24,faceCenterOffset:.05,motion:.2,skinFraction:1,foreheadSkinFraction:.95,cheekSkinFraction:.98,faceBrightness:95,backgroundBrightness:185,clippedFraction:0,cheekBrightnessDiff:8,fps:30,droppedFrameFraction:0,faceLostFraction:0};
+  if(lastMode==='demo')return{faceWidthFraction:.45,faceCenterOffset:.03,motion:.1,skinFraction:.9,foreheadSkinFraction:.9,cheekSkinFraction:.9,faceBrightness:150,backgroundBrightness:140,clippedFraction:0,cheekBrightnessDiff:4,fps:30,droppedFrameFraction:0,faceLostFraction:0};
+  const pick=k=>capFrames.map(f=>f[k]).filter(v=>v!=null&&isFinite(v));
+  const intervals=[];for(let i=1;i<frameTimes.length;i++)intervals.push(frameTimes[i]-frameTimes[i-1]);
+  const elapsed=frameTimes.length>1?frameTimes[frameTimes.length-1]-frameTimes[0]:0;
+  return{
+    faceLostFraction:totalFrames?1-faceFrames/totalFrames:undefined,
+    faceWidthFraction:medianOf(pick('faceWidthFraction')),
+    faceCenterOffset:medianOf(pick('faceCenterOffset')),
+    motion:motionPeak||undefined,
+    skinFraction:meanOf(pick('skinFraction')),
+    foreheadSkinFraction:meanOf(pick('foreheadSkinFraction')),
+    cheekSkinFraction:meanOf(pick('cheekSkinFraction')),
+    faceBrightness:medianOf(pick('faceBrightness')),
+    backgroundBrightness:medianOf(pick('backgroundBrightness')),
+    clippedFraction:meanOf(pick('clippedFraction')),
+    darkFraction:meanOf(pick('darkFraction')),
+    cheekBrightnessDiff:medianOf(pick('cheekBrightnessDiff')),
+    fps:elapsed>1?frameTimes.length/elapsed:undefined,
+    droppedFrameFraction:intervals.length?intervals.filter(v=>v>0.05).length/intervals.length:undefined,
+  };
+}
 const FOREHEAD=[107,66,69,109,10,338,299,296,336,9];
 const LCHEEK=[118,119,100,126,209,49,129,203,205,50];
 const RCHEEK=[347,348,329,355,429,279,358,423,425,280];
@@ -110,22 +150,43 @@ function inPoly(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){
 function sampleROI(polys){
   wctx.drawImage(video,0,0,320,240);
   const img=wctx.getImageData(0,0,320,240).data;
-  let R=0,G=0,B=0,n=0,total=0,FR=0,FG=0,FB=0,fn=0;
-  for(const p of polys){
+  let R=0,G=0,B=0,n=0,total=0,FR=0,FG=0,FB=0,fn=0,bright=0,clipped=0,dark=0;
+  const roiSkin=[],roiBright=[];
+  polys.forEach((p,pi)=>{
     const xs=p.map(q=>q.x),ys=p.map(q=>q.y);
     const x0=Math.max(0,Math.floor(Math.min(...xs))),x1=Math.min(319,Math.ceil(Math.max(...xs)));
     const y0=Math.max(0,Math.floor(Math.min(...ys))),y1=Math.min(239,Math.ceil(Math.max(...ys)));
+    let rn=0,rt=0,rb=0,rfn=0;
     for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
-      if(!inPoly(x,y,p))continue; total++;
+      if(!inPoly(x,y,p))continue; total++;rt++;
       const i=(y*320+x)*4,r=img[i],g=img[i+1],b=img[i+2];
+      const lum=0.2126*r+0.7152*g+0.0722*b;bright+=lum;rb+=lum;
+      if(r>=252||g>=252||b>=252)clipped++;
+      if(lum<=18)dark++;
       if(r>=252||g>=252||b>=252||r<=8||g<=8)continue;                 // saturated / too dark
-      FR+=r;FG+=g;FB+=b;fn++;                                          // fallback pool
+      FR+=r;FG+=g;FB+=b;fn++;rfn++;                                    // fallback pool
       const cb=128-0.168*r-0.331*g+0.5*b, cr=128+0.5*r-0.419*g-0.081*b;
       if(cb<60||cb>150||cr<115||cr>195)continue;                       // broad skin locus (all tones/light)
-      R+=r;G+=g;B+=b;n++;
+      R+=r;G+=g;B+=b;n++;rn++;
     }
-  }
+    roiSkin[pi]=rt?rn/rt:0;roiBright[pi]=rt?rb/rt:0;
+  });
   skinFrac=total?n/total:0;
+  // Background brightness from frame borders (window/light behind the user
+  // shows up here while the face itself stays comparatively dark).
+  let bg=0,bgn=0;
+  for(let x=0;x<320;x+=8)for(const y of[4,12,228,236]){const i=(y*320+x)*4;bg+=0.2126*img[i]+0.7152*img[i+1]+0.0722*img[i+2];bgn++}
+  for(let y=0;y<240;y+=8)for(const x of[4,12,308,316]){const i=(y*320+x)*4;bg+=0.2126*img[i]+0.7152*img[i+1]+0.0722*img[i+2];bgn++}
+  lastFrameMetrics={
+    skinFraction:skinFrac,
+    foreheadSkinFraction:roiSkin[0],
+    cheekSkinFraction:roiSkin.length>2?(roiSkin[1]+roiSkin[2])/2:undefined,
+    faceBrightness:total?bright/total:undefined,
+    backgroundBrightness:bgn?bg/bgn:undefined,
+    clippedFraction:total?clipped/total:0,
+    darkFraction:total?dark/total:0,
+    cheekBrightnessDiff:roiBright.length>2?Math.abs(roiBright[1]-roiBright[2]):undefined,
+  };
   // Skin filter must never starve the pipeline (tone/lighting dependent):
   // if too few pixels pass, fall back to all usable ROI pixels this frame.
   if(n>40)return{r:R/n,g:G/n,b:B/n};
@@ -147,13 +208,26 @@ function drawGraph(sig){
   x.stroke();
 }
 let bpmHist=[],bestSoFar=null;
+function showWhy(e,elapsed){
+  const box=$('why'),list=$('whyList');
+  const showPanel=elapsed>=10&&e.quality!=='good'&&e.diagnostics&&e.diagnostics.length;
+  box.style.display=showPanel?'block':'none';
+  if(!showPanel){list.replaceChildren();return}
+  list.replaceChildren(...e.diagnostics.slice(0,5).map(d=>{
+    const li=document.createElement('li');
+    const b=document.createElement('b');b.textContent=d.title;
+    const ev=document.createElement('span');ev.className='evidence';ev.textContent=d.evidence;
+    const fx=document.createElement('span');fx.className='fix';fx.textContent=d.fix;
+    li.append(b,ev,fx);return li;
+  }));
+}
 function show(e,elapsed){
   $('progress').style.width=Math.min(100,elapsed/30*100)+'%';
   $('vSnr').textContent=e.snrDb.toFixed(1)+' dB';
   $('vAgree').textContent=e.posBpm.toFixed(0)+' / '+e.chromBpm.toFixed(0)+' BPM';
   $('vConf').textContent=e.confidence+'%'+(e.quality==='provisional'?' (low)':'');
-  $('vWin').textContent=e.windowSec+'s / '+e.support+' windows';
-  drawGraph(e.signal);
+  $('vWin').textContent=e.windowSec+'s / '+e.support+' of '+e.totalWindows+' windows';
+  drawGraph(e.signal);showWhy(e,elapsed);
   if(e.bpm!=null&&elapsed>=10){
     bpmHist.push(e.bpm);if(bpmHist.length>7)bpmHist.shift();
     const sorted=[...bpmHist].sort((a,b)=>a-b),med=sorted[Math.floor(sorted.length/2)];
@@ -169,19 +243,27 @@ function show(e,elapsed){
 async function loop(){
   if(!running)return;
   const now=performance.now()/1000;
-  let polys=fallbackPolys(320,240);faceOk=false;
+  frameTimes.push(now-startT);totalFrames++;
+  let polys=fallbackPolys(320,240);faceOk=false,faceGeom={};
   if(landmarker&&video.readyState>=2){
     try{const res=landmarker.detectForVideo(video,performance.now());
       if(res.faceLandmarks&&res.faceLandmarks[0]){const lm=res.faceLandmarks[0];
         polys=[polyPts(lm,FOREHEAD,320,240),polyPts(lm,LCHEEK,320,240),polyPts(lm,RCHEEK,320,240)];faceOk=true;
+        const xs=lm.map(p=>p.x),ys=lm.map(p=>p.y);
+        const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
+        faceGeom={faceWidthFraction:Math.max(...xs)-Math.min(...xs),
+          faceCenterOffset:Math.max(Math.abs(cx-.5),Math.abs(cy-.5))};
         const c={x:lm[1].x,y:lm[1].y};
         if(lastCenter)motion=motion*0.9+Math.hypot(c.x-lastCenter.x,c.y-lastCenter.y)*10;
         lastCenter=c;}
     }catch(e){}
   } else faceOk=video.readyState>=2;
+  if(faceOk)faceFrames++;
+  motionPeak=Math.max(motionPeak,motion);
   drawOverlay(polys);
   const rgb=(video.readyState>=2&&(!landmarker||faceOk))?sampleROI(polys):null;
-  if(rgb)samples.push({t:now-startT,...rgb});
+  if(rgb){samples.push({t:now-startT,...rgb});
+    if(lastFrameMetrics)capFrames.push({...lastFrameMetrics,...faceGeom});}
   const elapsed=now-startT;
   setQ('qFace',faceOk?'good':'bad'); if(landmarker)$('vFace').textContent=faceOk?'Forehead + cheeks tracked':'No face found';
   setQ('qLight',skinFrac>0.45?'good':skinFrac>0.25?'warn':'bad');
@@ -189,11 +271,12 @@ async function loop(){
   setQ('qMotion',motion<0.6?'good':motion<1.5?'warn':'bad');
   $('vMotion').textContent=motion<0.6?'Still':motion<1.5?'Small movement':'Too much movement';
   if(samples.length>240&&Math.floor(elapsed)!==loop._last){loop._last=Math.floor(elapsed);
-    show(estimate(samples.slice(-30*35)),elapsed);}
+    show(estimate(samples.slice(-30*35),30,captureMetrics()),elapsed);}
   if(elapsed>=30){stop(true,true);return}
   raf=requestAnimationFrame(loop);
 }
 function clearPhoto(){
+  $('why').style.display='none';$('whyList').replaceChildren();
   $('photo').removeAttribute('src');$('photo').style.display='none';
   $('resultBadge').style.display='none';$('retake').style.display='none';
   $('stage').classList.remove('done');
@@ -230,36 +313,45 @@ async function start(){
   try{stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'},audio:false});}
   catch(e){$('status').textContent='Camera blocked. Allow camera permission, or try the demo signal.';$('start').disabled=false;return}
   video.srcObject=stream;await video.play();
-  samples=[];motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;running=true;startT=performance.now()/1000;
+  samples=[];motion=0;lastCenter=null;bpmHist=[];bestSoFar=null;resetCapture();running=true;startT=performance.now()/1000;
   $('stop').disabled=false;$('status').textContent='Measuring — stay still, look at the camera…';
   loop();
 }
 function stop(done,completed=false){
   running=false;cancelAnimationFrame(raf);clearInterval(demoTimer);
   let e=null;
-  if(samples.length>240){e=estimate(samples);show(e,30);}
+  if(samples.length>240){e=estimate(samples,30,captureMetrics());show(e,30);}
   if(completed)capturePhoto(e); // click the photo BEFORE the camera tracks stop
   if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
   $('start').disabled=false;$('stop').disabled=true;
   if(e){
     $('status').textContent=e.quality==='good'?'Done. Your photo and reading are shown above.'
-      :e.bpm!=null?'Done — your photo is shown above with a low-confidence estimate. Brighter light + stillness for a trusted reading.'
-      :'Done — your photo is shown above, but no repeatable pulse was found. Improve light, face the camera, retry.';}
-  else if(completed)$('status').textContent='Done — your photo is shown above, but no repeatable pulse was found. Improve light, face the camera, retry.';
+      :e.bpm!=null?'Done — your photo is shown above with a low-confidence estimate. Read "Why confidence is low" and fix those points next time.'
+      :'Done — your photo is shown above, but no repeatable pulse was found. Read "Why confidence is low" and fix those points, then retry.';}
+  else if(completed)$('status').textContent='Done — your photo is shown above, but no repeatable pulse was found. Read "Why confidence is low" and fix those points, then retry.';
   else if(done)$('status').textContent='Stopped.';
 }
 $('start').onclick=start;$('stop').onclick=()=>stop(true);
-$('retake').onclick=()=>{clearPhoto();if(lastMode==='demo')$('demo').click();else start();};
-$('demo').onclick=()=>{ // synthetic 72 BPM through the same pipeline, for testing without a camera
-  lastMode='demo';clearPhoto();
-  stop(false);samples=[];bpmHist=[];bestSoFar=null;let i=0;const bpm=72;let ds=42;
-  const drnd=()=>{ds=(ds*1103515245+12345)%2147483648;return ds/2147483648-0.5};
-  $('status').textContent='Demo: synthetic 72 BPM signal…';$('stop').disabled=false;
-  demoTimer=setInterval(()=>{for(let k=0;k<15;k++){const t=i/30,p=Math.sin(2*Math.PI*bpm/60*t);
-    const burst=(t>12&&t<18)?5*Math.sin(2*Math.PI*2.1*t):0; // motion burst, like real use
-    samples.push({t,r:180-1.2*p+burst+1.5*drnd(),g:130-2.2*p+1.4*burst+1.5*drnd(),b:105-0.7*p+1.1*burst+1.5*drnd()});i++}
-    const el=i/30;if(samples.length>240)show(estimate(samples),el);
-    if(el>=30){const e=estimate(samples);show(e,30);capturePhoto(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
+$('retake').onclick=()=>{clearPhoto();if(lastMode.startsWith('demo'))$('demo').click();else start();};
+$('demo').onclick=()=>{ // synthetic signal through the same pipeline, for testing without a camera
+  // ?demo=low replays a screenshot-class trace: 77 BPM, heavy noise, backlight.
+  const lowDemo=new URLSearchParams(location.search).get('demo')==='low';
+  lastMode=lowDemo?'demo-low':'demo';clearPhoto();
+  stop(false);samples=[];bpmHist=[];bestSoFar=null;resetCapture();let i=0;const bpm=lowDemo?77:72;let ds=lowDemo?7*99991:42;
+  const drnd=lowDemo?()=>{ds|=0;ds=ds+0x6D2B79F5|0;let t=Math.imul(ds^ds>>>15,1|ds);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296-.5}
+    :()=>{ds=(ds*1103515245+12345)%2147483648;return ds/2147483648-0.5};
+  let demoPhase=0;
+  $('status').textContent=lowDemo?'Demo: low-confidence 77 BPM signal (backlight + noise)…':'Demo: synthetic 72 BPM signal…';$('stop').disabled=false;
+  demoTimer=setInterval(()=>{for(let k=0;k<15;k++){const t=i/30;
+    if(lowDemo){demoPhase+=2*Math.PI*77/60/30;const p=Math.sin(demoPhase)+.3*Math.sin(2*demoPhase+.6);
+      const illum=1+.04*Math.sin(2*Math.PI*.08*t)+0*drnd();
+      samples.push({t,r:(165-1.2*.3*p)*illum+5*drnd(),g:(120-2.2*.3*p)*illum+5*drnd(),b:(95-.7*.3*p)*illum+5*drnd()});}
+    else{const p=Math.sin(2*Math.PI*bpm/60*t);
+      const burst=(t>12&&t<18)?5*Math.sin(2*Math.PI*2.1*t):0; // motion burst, like real use
+      samples.push({t,r:180-1.2*p+burst+1.5*drnd(),g:130-2.2*p+1.4*burst+1.5*drnd(),b:105-0.7*p+1.1*burst+1.5*drnd()});}
+    i++}
+    const el=i/30;if(samples.length>240)show(estimate(samples,30,captureMetrics()),el);
+    if(el>=30){const e=estimate(samples,30,captureMetrics());show(e,30);capturePhoto(e);clearInterval(demoTimer);$('status').textContent='Demo done — completion card shown instead of a black screen.';$('stop').disabled=true}
   },100);
 };
 </script></body></html>

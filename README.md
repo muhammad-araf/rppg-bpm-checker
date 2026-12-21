@@ -4,7 +4,12 @@ Browser app: webcam -> face landmarks (MediaPipe, CDN) -> forehead+cheeks skin p
 -> POS (primary) + CHROM (cross-check) -> detrend + 0.7-3 Hz bandpass -> FFT peak
 -> multi-window consensus: cleanest sub-window wins, so one motion burst no longer
 blanks the reading. Good = trusted; ~ = low-confidence estimate; only pure
-noise / no face shows no number.
+noise / no face shows no number. When POS and CHROM agree and almost every
+window repeats the same BPM, the reading is shown as ~ provisional even if
+SNR is low. Low/no readings show a ranked "Why confidence is low" panel:
+measured evidence (backlight, dark/uneven light, face too small/off-centre,
+motion, face lost, skin pixels, forehead covered/glare, fps drops, algorithm
+disagreement, low SNR, non-repeatable peak) with the exact fix for next time.
 Video never leaves the device. When the 30 s measurement completes, the app
 clicks one photo and shows it in the camera area with the BPM result instead of
 a black screen; "Retake / measure again" clears it. The photo is kept in page
@@ -18,6 +23,8 @@ Repo is public, so the code is visible to anyone; GitHub Pages needs that on a f
     npm start            # or: python3 -m http.server 8765
 Open http://localhost:8765  (camera needs localhost or HTTPS)
 No camera? Click "Try demo signal" (synthetic 72 BPM through the same pipeline).
+Add `?demo=low` to replay a low-confidence 77 BPM trace with backlight and see
+the "Why confidence is low" panel.
 
 ## Test
     npm run build && npm test     # synthetic 48-150 exact + motion-burst/weak regression + noise rejection

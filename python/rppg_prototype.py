@@ -70,15 +70,40 @@ def estimate(rgb, fs=30.0):
                    + min(20, support*4) + min(10, chrom_sup*3)
                    + (10 if best['dur']>=20 else 6 if best['dur']>=12 else 3)))
     near_full = min(abs(bpm_raw-full['pos']), abs(bpm_raw-full['chrom'])) <= 10
+    support_ratio = support/len(cands) if cands else 0
     good = dur>=10 and best['snr']>-2 and best['agree']<=8 and conf>=50 and support>=2 and full['snr']>-2.5
-    prov = (not good and dur>=10 and full['snr']>(-3.5 if dur>=20 else -2) and near_full
-            and (support>=3 or (support>=2 and chrom_sup>=1) or best['agree']<=10))
+    # Strong repeatability rescue (mirrors TS): both algorithms agree and
+    # almost every window repeats the same BPM -> provisional, not blank.
+    strong = (dur>=20 and best['agree']<=3 and support>=16 and support_ratio>=0.7
+              and chrom_sup>=12 and near_full and best['snr']>=-8 and full['snr']>=-10)
+    prov = (not good and dur>=10 and near_full and (strong or
+            (full['snr']>(-3.5 if dur>=20 else -2)
+             and (support>=3 or (support>=2 and chrom_sup>=1) or best['agree']<=10))))
     quality = 'good' if good else 'provisional' if prov else 'none'
     if prov: conf = min(conf, 49)
     if quality == 'none': conf = min(conf, 40)
+    # Ranked signal diagnostics: why confidence is low + next-time fix.
+    diagnostics = []
+    if best['agree'] > 6:
+        diagnostics.append(dict(code='algorithm-disagreement', severity=78 if best['agree']>10 else 58,
+            title='The two pulse checks disagree',
+            evidence=f"POS {best['pos']:.0f} BPM vs CHROM {best['chrom']:.0f} BPM — usually motion or changing light.",
+            fix='Next time: stay completely still and keep the light steady.'))
+    if best['snr'] < 2:
+        diagnostics.append(dict(code='low-snr', severity=84 if best['snr']<-2 else 64,
+            title='Pulse peak is buried in noise (low SNR)',
+            evidence=f"SNR {best['snr']:.1f} dB in the best window, {full['snr']:.1f} dB over the full trace.",
+            fix='Next time: brighter diffuse light on your face, face closer (half the frame), stay still.'))
+    if support_ratio < 0.5:
+        diagnostics.append(dict(code='not-repeatable', severity=74,
+            title='Peak did not repeat across the measurement',
+            evidence=f"Only {support} of {len(cands)} windows agreed on the same BPM.",
+            fix='Next time: keep the same position and light for the whole 30 seconds.'))
+    diagnostics.sort(key=lambda d: -d['severity'])
     return dict(bpm=round(bpm_raw) if quality!='none' else None, pos=best['pos'], chrom=best['chrom'],
                 snr=best['snr'], confidence=conf, accepted=good, quality=quality,
-                window_sec=round(best['dur']), support=support)
+                window_sec=round(best['dur']), support=support, total_windows=len(cands),
+                diagnostics=diagnostics)
 
 def synthetic(bpm, secs=30, fs=30):
     t = np.arange(secs*fs)/fs; p = np.sin(2*np.pi*bpm/60*t)+0.35*np.sin(4*np.pi*bpm/60*t+0.6)
