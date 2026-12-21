@@ -53,6 +53,30 @@ Refused, deliberately:
 - Blank result on low confidence. Ours shows provisional `~` plus ranked
   "why confidence is low" reasons with measured evidence and fixes.
 
+
+### Shen.AI vs Binah.ai — deeper evidence
+
+- **Shen "30+" is packaging:** most markers are questionnaire/profile-fed
+  risk calculators (Framingham CVD, FINDRISC diabetes, body indices needing
+  height/weight/waist/labs), not 30 camera measurements. Certified scope is
+  4 vitals (HR, HRV, breathing, BP) at **60 s**, while marketing says 30 s.
+  HR MAE 0.45 bpm at 30 s / 0.14 at 60 s (n=132, ECG reference); HRV SDNN
+  MAPE 18.4%; BP r=0.38 non-calibrated, does not meet cuff standards.
+  Pricing public: Core €500/mo, Standard €1,000, Pro €1,500, €0.20/extra
+  scan; CE medical only on Enterprise.
+- **Binah is not a medical device by its own disclaimer** ("self-assessment
+  tool only", pursuing FDA). Pulse 99.8% within ±3 bpm (company report,
+  controlled conditions); BP pass band is loose (≤15 mmHg systolic in
+  89.3% — looser than ISO cuff standard); Hb/HbA1c explicitly "under
+  research"; SpO2 marketed with no accuracy report found. App final
+  results ~70 s despite "35 seconds" marketing. No public pricing.
+- **Duration honesty gap is industry-wide:** leaders market 30–35 s but
+  validate/certify at 60–70 s. PulseScan states its 30 s scope and
+  confidence plainly instead.
+- **Quality gating is the real UX moat** at both leaders: pre-scan position/
+  light/stability checks, live quality stars/confidence, corrective prompts,
+  withholding failed metrics. PulseScan v2 implements the same pattern free.
+
 ## Where we are better / optimized
 
 1. **Free + instant**: no €500/mo SDK, no account, no app install — a link.
